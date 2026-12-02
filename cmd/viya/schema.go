@@ -127,6 +127,7 @@ func migrateBaselineSchema(db *sql.DB) error {
 // is present, so the same list serves fresh installs and upgrades alike.
 var proxyHostAdditiveColumns = []struct{ name, definition string }{
 	// Path rewriting, upstream tuning and maintenance mode.
+	{"type", "TEXT NOT NULL DEFAULT 'proxy'"},
 	{"strip_prefix", "INTEGER NOT NULL DEFAULT 0"},
 	{"rewrite_to", "TEXT NOT NULL DEFAULT ''"},
 	{"streaming", "INTEGER NOT NULL DEFAULT 0"},

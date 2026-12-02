@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {onMounted,ref} from "vue";
+import {onActivated,onMounted,ref} from "vue";
 import {apiFetch} from "../api";
 import {readOnly, csrfToken} from "../composables/useState";
 import {recoverConfig,recoveryBusy,recoveryError} from "../composables/useConfigStatus";
@@ -9,7 +9,9 @@ import { configurationRestored } from "../composables/useConfig";
 
 const recoveryBackups=ref<{name:string;updated:string;size:number}[]>([]);
 const recoveryListError=ref("");
-onMounted(async()=>{try{const r=await apiFetch("/api/v1/config/backups");if(!r.ok)throw Error(t("无法读取恢复点列表"));recoveryBackups.value=await r.json()}catch(e){recoveryListError.value=e instanceof Error?e.message:t("读取失败")}});
+async function loadBackups(){try{const r=await apiFetch("/api/v1/config/backups");if(!r.ok)throw Error(t("无法读取恢复点列表"));recoveryBackups.value=await r.json();recoveryListError.value=""}catch(e){recoveryListError.value=e instanceof Error?e.message:t("读取失败")}}
+onMounted(loadBackups);
+onActivated(loadBackups);
 </script>
 
 <template>

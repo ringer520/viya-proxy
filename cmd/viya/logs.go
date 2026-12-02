@@ -426,6 +426,9 @@ func (a *App) observeAttack(line []byte) bool {
 	}
 	banFor := time.Duration(policy.BanMin) * time.Minute
 	_, err := a.db.ExecContext(a.ctx, `INSERT INTO ip_bans(domain,ip,reason,expires_at) VALUES(?,?,?,?) ON CONFLICT(domain,ip) DO UPDATE SET reason=excluded.reason,expires_at=excluded.expires_at WHERE ip_bans.source='auto'`, host, ranges[0], fmt.Sprintf("%d denied client requests within %d minutes", policy.Threshold, policy.WindowMin), now.Add(banFor).Unix())
+	if err == nil {
+		a.nextBanExpiry.Store(0)
+	}
 	return err == nil
 }
 func intValue(value any) int {
@@ -484,6 +487,7 @@ func (a *App) removeIPBan(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, errors.New("IP 封禁不存在"))
 		return
 	}
+	a.nextBanExpiry.Store(0)
 	if e = a.apply(r.Context()); e != nil {
 		failSavedApplication(w)
 		return

@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-const schemaVersion = 8
+const schemaVersion = 9
 
 // The baseline is idempotent so interrupted upgrades can safely resume. New
 // migrations are transactional and are recorded only after they complete.
@@ -28,6 +28,11 @@ func migrateSchema(db *sql.DB) error {
 			return err
 		}
 	}
+	// Additive columns must land on databases created by older releases before
+	// versioned migrations (such as retiring files-type hosts) query them.
+	if err := migrateAdditiveColumns(db); err != nil {
+		return fmt.Errorf("additive columns: %w", err)
+	}
 	migrations := []struct {
 		version   int
 		name, sql string
@@ -47,6 +52,7 @@ CREATE TABLE provider_checks(provider_id INTEGER PRIMARY KEY REFERENCES dns_prov
 		{8, "statistics only, no per-request log retention", `DROP TABLE IF EXISTS site_access_events;
 CREATE TABLE IF NOT EXISTS site_error_hours(site_id INTEGER NOT NULL REFERENCES proxy_hosts(id) ON DELETE CASCADE,hour INTEGER NOT NULL,status INTEGER NOT NULL,count INTEGER NOT NULL,PRIMARY KEY(site_id,hour,status));
 CREATE INDEX IF NOT EXISTS idx_site_error_hours_hour ON site_error_hours(hour);`},
+		{9, "retire file service sites", `DELETE FROM proxy_hosts WHERE type='files';`},
 	}
 	for _, m := range migrations {
 		if m.version <= current {
@@ -66,11 +72,6 @@ CREATE INDEX IF NOT EXISTS idx_site_error_hours_hour ON site_error_hours(hour);`
 		if err = tx.Commit(); err != nil {
 			return err
 		}
-	}
-	// Additive columns must also land on databases that were created by an
-	// older release, which never re-run the baseline above.
-	if err := migrateAdditiveColumns(db); err != nil {
-		return fmt.Errorf("additive columns: %w", err)
 	}
 	return nil
 }

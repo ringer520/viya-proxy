@@ -276,97 +276,6 @@ html:is([data-palette="sakura"], [data-palette="neon"], [data-palette="lunar"]) 
   opacity: 0.85;
 }
 
-.anime-theme-group > h4 {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.anime-theme-group > h4 > small {
-  font-size: 10px;
-  font-weight: 400;
-  color: var(--muted);
-}
-.anime-theme-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 11px;
-}
-.anime-theme-grid > button {
-  --card-accent: var(--accent);
-  position: relative;
-  display: grid;
-  min-width: 0;
-  text-align: left;
-  overflow: hidden;
-  padding: 0;
-  border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
-  border-radius: 14px;
-  background: var(--surface-2);
-  color: var(--text);
-  cursor: pointer;
-  transition:
-    border-color 0.22s,
-    box-shadow 0.26s,
-    transform 0.22s;
-}
-.anime-theme-grid > button > img {
-  width: 100%;
-  height: auto;
-  aspect-ratio: 16/10;
-  display: block;
-  object-fit: cover;
-  transition: transform 0.5s cubic-bezier(0.22, 0.61, 0.36, 1);
-}
-.anime-theme-grid > button:hover {
-  border-color: color-mix(in srgb, var(--card-accent) 60%, var(--line));
-  transform: translateY(-2px);
-  box-shadow: 0 14px 28px -20px #000000a6;
-}
-.anime-theme-grid > button:hover > img {
-  transform: scale(1.045);
-}
-.anime-theme-grid > button.selected {
-  border-color: var(--card-accent);
-  box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--card-accent) 34%, transparent),
-    0 16px 32px -22px #000000b3;
-}
-.anime-theme-grid > button:focus-visible {
-  outline: 2px solid var(--card-accent);
-  outline-offset: 2px;
-}
-.anime-theme-card-label {
-  display: grid;
-  gap: 4px;
-  padding: 10px 11px 12px;
-}
-.anime-theme-card-label > strong {
-  font-size: 12px;
-  font-weight: 600;
-}
-.anime-theme-card-label > small {
-  font-size: 9.5px;
-  color: var(--muted);
-}
-.anime-theme-selected {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  display: grid;
-  place-items: center;
-  width: 21px;
-  height: 21px;
-  border-radius: 50%;
-  background: var(--card-accent);
-  color: #fff;
-  font-size: 11px;
-  box-shadow:
-    0 3px 10px #00000059,
-    0 0 0 2px #ffffff2e;
-}
-
 /* Leave the portrait visible beside the workspace on larger screens. */
 @media (min-width: 1360px) {
   html:is([data-palette="sakura"], [data-palette="neon"], [data-palette="lunar"]) main {
@@ -397,28 +306,6 @@ html:is([data-palette="sakura"], [data-palette="neon"], [data-palette="lunar"]) 
 
   .anime-particles {
     display: none;
-  }
-  .anime-theme-grid {
-    grid-template-columns: 1fr;
-  }
-  .anime-theme-grid > button {
-    grid-template-columns: 112px minmax(0, 1fr);
-    align-items: center;
-  }
-  .anime-theme-grid > button > img {
-    height: 76px;
-    aspect-ratio: auto;
-    object-position: right center;
-  }
-  .anime-theme-card-label {
-    padding: 10px 14px;
-  }
-  .anime-theme-selected {
-    top: 5px;
-    right: 5px;
-    width: 17px;
-    height: 17px;
-    font-size: 10px;
   }
   html:is([data-palette="sakura"], [data-palette="neon"], [data-palette="lunar"])
     :is(.panel, .mission-card, .mission-counts, .system-observatory) {

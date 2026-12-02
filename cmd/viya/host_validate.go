@@ -54,44 +54,13 @@ func validateHost(h *Host) error {
 		h.UpstreamSkipTLSVerify = false
 		h.RedirectTarget = ""
 		h.RedirectStatus = 0
-		h.WebDAV = false
-		h.WebDAVWrite = false
 		// An empty root is fine here: prepareSiteStorage assigns a managed
 		// directory below. Anything non-empty must be a clean absolute path.
 		if strings.TrimSpace(h.RootPath) != "" {
 			if err := validateStaticRoot(h.RootPath); err != nil {
 				return err
 			}
-		}
-	case "files":
-		// A file service serves one shared directory over the web and/or WebDAV.
-		// It never proxies, never redirects and has no SPA entry point.
-		h.Upstream = ""
-		h.UpstreamHost = ""
-		h.UpstreamTLSServerName = ""
-		h.UpstreamSkipTLSVerify = false
-		h.RedirectTarget = ""
-		h.RedirectStatus = 0
-		h.SpaFallback = false
-		if !h.Browse && !h.WebDAV {
-			return errors.New("请至少开启“网页目录浏览”或“WebDAV”中的一项")
-		}
-		// Write access is meaningless without WebDAV; drop it instead of storing
-		// a switch that cannot take effect.
-		if !h.WebDAV {
-			h.WebDAVWrite = false
-		}
-		// An unauthenticated writable share lets anyone who reaches the address
-		// upload, overwrite and delete files. Read-only public sharing stays
-		// allowed on purpose: publishing a download directory is a real use case.
-		if h.WebDAVWrite && !h.BasicAuthEnabled {
-			return errors.New("允许 WebDAV 写入时必须先开启访问认证")
-		}
-		if strings.TrimSpace(h.RootPath) != "" {
-			if err := validateStaticRoot(h.RootPath); err != nil {
-				return err
-			}
-			if err := validateShareRoot(h.RootPath); err != nil {
+			if err := validateProtectedRoot(h.RootPath); err != nil {
 				return err
 			}
 		}
@@ -121,7 +90,7 @@ func validateHost(h *Host) error {
 			return errors.New("跳转状态码只能是 301、302、307 或 308")
 		}
 	default:
-		return errors.New("站点类型只能是反向代理、静态站点、文件服务或跳转")
+		return errors.New("站点类型只能是反向代理、静态站点或跳转")
 	}
 	h.Path = strings.TrimSpace(h.Path)
 	if h.Path != "" {
@@ -179,10 +148,8 @@ func validateHost(h *Host) error {
 	return nil
 }
 
-// systemShareRoots are directories a WebDAV share must never publish. The
-// hardened unit hides most of them at the kernel level, but a panel-level
-// refusal names the mistake instead of surfacing a confusing 403 later.
-var systemShareRoots = map[string]string{
+// systemProtectedRoots are sensitive directories a static site must never publish directly.
+var systemProtectedRoots = map[string]string{
 	"/":             "系统根目录",
 	"/bin":          "系统程序目录",
 	"/boot":         "引导分区",
@@ -201,20 +168,15 @@ var systemShareRoots = map[string]string{
 	"/var/log":      "系统日志目录",
 }
 
-// validateShareRoot rejects publishing a whole system tree over WebDAV. A share
-// must point at a dedicated data directory; the panel cannot sandbox a client
-// that was handed /etc or /home.
-func validateShareRoot(root string) error {
+// validateProtectedRoot rejects publishing a whole system tree as a static site.
+func validateProtectedRoot(root string) error {
 	clean := path.Clean(filepath.ToSlash(strings.TrimSpace(root)))
-	if what, bad := systemShareRoots[clean]; bad {
-		return fmt.Errorf("不能把%s发布为共享，请改用专门的数据目录", what)
+	if what, bad := systemProtectedRoots[clean]; bad {
+		return fmt.Errorf("不能把%s直接发布为静态目录，请改用专门的数据目录", what)
 	}
-	// A home directory holds SSH keys and cloud credentials, so publishing the
-	// directory itself (rather than a sub-folder) hands them to anyone holding
-	// the share URL. /root is already listed; cover the login user's home too.
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		if path.Clean(filepath.ToSlash(home)) == clean {
-			return errors.New("不能把整个用户家目录发布为共享，请改用专用的子目录")
+			return errors.New("不能把整个用户家目录直接发布为静态目录，请改用专用的子目录")
 		}
 	}
 	return nil

@@ -481,6 +481,8 @@ func (a *App) exportConfiguration(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, fmt.Errorf("请设置至少 %d 位的备份密码，用于加密 DNS 凭据与证书私钥", archiveMinPassword))
 		return
 	}
+	a.configMu.RLock()
+	defer a.configMu.RUnlock()
 	a.listenerMu.Lock()
 	defer a.listenerMu.Unlock()
 	a.ddnsMu.Lock()

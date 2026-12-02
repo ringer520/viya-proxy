@@ -3,7 +3,7 @@ import { apiFetch as fetch } from "../api";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { t, tr } from "../i18n";
 import { formatBytes } from "../format";
-import { FolderUp, X, FolderPlus, Upload, ArrowUp, Download, Trash2, File, Folder, FolderOpen, AlertTriangle, Loader2, ExternalLink } from "@lucide/vue";
+import { FolderUp, X, FolderPlus, FilePlus, Upload, ArrowUp, Download, Trash2, File, Folder, FolderOpen, AlertTriangle, Loader2, ExternalLink } from "@lucide/vue";
 import FilePreviewPane from "./site-files/FilePreviewPane.vue";
 import { fileApi, fileHeaders } from "./site-files/client";
 import type { Entry } from "./site-files/types";
@@ -45,10 +45,13 @@ const dragOver = ref(false);
 const pendingDelete = ref<Entry | null>(null);
 const mkdirOpen = ref(false);
 const mkdirName = ref("");
+const newFileOpen = ref(false);
+const newFileName = ref("");
 const fileInput = ref<HTMLInputElement | null>(null);
 const dirInput = ref<HTMLInputElement | null>(null);
 const drawer = ref<HTMLElement | null>(null);
 const mkdirInput = ref<HTMLInputElement | null>(null);
+const newFileInput = ref<HTMLInputElement | null>(null);
 const previewPane = ref<PreviewPaneHandle | null>(null);
 const previewLocked = ref(false);
 const search = ref("");
@@ -146,6 +149,8 @@ async function onDrop(event: DragEvent) {
 // --- mkdir / delete / download ---------------------------------------------
 
 function openMkdir() {
+  if (previewPane.value?.isOpen() && !previewPane.value.requestClose()) return;
+  cancelNewFile();
   mkdirName.value = "";
   mkdirOpen.value = true;
   requestAnimationFrame(() => mkdirInput.value?.focus());
@@ -153,6 +158,46 @@ function openMkdir() {
 function cancelMkdir() {
   mkdirOpen.value = false;
   mkdirName.value = "";
+}
+function openNewFile() {
+  if (previewPane.value?.isOpen() && !previewPane.value.requestClose()) return;
+  cancelMkdir();
+  newFileName.value = "";
+  newFileOpen.value = true;
+  requestAnimationFrame(() => newFileInput.value?.focus());
+}
+function cancelNewFile() {
+  newFileOpen.value = false;
+  newFileName.value = "";
+}
+async function confirmNewFile() {
+  const name = newFileName.value.trim();
+  if (!name) return;
+  if (name.includes("/") || name.includes("\\") || name === "." || name === "..") {
+    error.value = t("文件名不能包含路径分隔符或 ..");
+    return;
+  }
+  const target = path.value ? `${path.value}/${name}` : name;
+  if (entries.value.some((entry) => entry.name === name)) {
+    error.value = t("同名文件或目录已存在");
+    return;
+  }
+  busy.value = true; error.value = ""; note.value = "";
+  try {
+    const formData = new FormData();
+    formData.append("path", path.value);
+    formData.append("files", new globalThis.File([""], name, { type: "text/plain" }));
+    formData.append("relative_paths", name);
+    const r = await fetch(api("/upload"), { method: "POST", headers: headers(), body: formData, credentials: "same-origin" });
+    const body = await r.json();
+    if (!r.ok) throw Error(t(body.error) || t("创建文件失败"));
+    newFileOpen.value = false; newFileName.value = "";
+    await load();
+    const created = entries.value.find((entry) => entry.path === target || entry.name === name);
+    if (created && !created.is_dir) void previewPane.value?.open(created);
+  } catch (e) {
+    error.value = e instanceof Error ? t(e.message) : t("创建文件失败");
+  } finally { busy.value = false; }
 }
 async function confirmMkdir() {
   const name = mkdirName.value.trim();
@@ -230,7 +275,9 @@ function download(entry: Entry) {
 }
 
 function modifiedLabel(value: string) {
-  return value ? value.replace("T", " ").replace("Z", "") : "";
+  if (!value) return "";
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value.replace("T", " ").replace("Z", "") : parsed.toLocaleString();
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -240,6 +287,7 @@ function onKeydown(event: KeyboardEvent) {
   if (conflictPrompt.value) { event.preventDefault(); event.stopPropagation(); conflictPrompt.value = null; return; }
   if (pendingBatchDelete.value) { event.preventDefault(); event.stopPropagation(); pendingBatchDelete.value = false; return; }
   if (pendingDelete.value) { event.preventDefault(); event.stopPropagation(); pendingDelete.value = null; return; }
+  if (newFileOpen.value) { event.preventDefault(); event.stopPropagation(); cancelNewFile(); return; }
   if (mkdirOpen.value) { event.preventDefault(); event.stopPropagation(); cancelMkdir(); return; }
   if (busy.value || previewLocked.value) return;
   event.preventDefault();
@@ -274,7 +322,7 @@ onBeforeUnmount(() => {
         <span class="sfd-title-icon"><FolderUp :size="22" /></span>
         <div class="sfd-heading">
           <span class="eyebrow">{{ t("文件浏览器") }}</span>
-          <h2 id="sfd-title">{{ host.domain }}</h2>
+          <h2 id="sfd-title" :title="host.domain">{{ host.domain }}</h2>
         </div>
         <a
           class="sfd-visit"
@@ -301,9 +349,7 @@ onBeforeUnmount(() => {
         {{
           readOnly
             ? t("当前账号为只读，可以浏览和下载文件，但不能上传、新建或删除。")
-            : props.host.type === "files"
-              ? t("外部共享目录：支持预览和管理员文本编辑；上传和删除请使用已授权的 WebDAV 或服务器工具。")
-              : t("该站点目录由面板外部管理，这里只读。上传请放到服务器上的对应目录。")
+            : t("该站点目录由面板外部管理，这里只读。上传请放到服务器上的对应目录。")
         }}
       </p>
 
@@ -331,6 +377,14 @@ onBeforeUnmount(() => {
         </nav>
         <input v-model="search" class="sfd-search" :placeholder="t('搜索当前目录')" :aria-label="t('搜索当前目录')" />
         <div class="sfd-actions">
+          <button
+            type="button"
+            class="secondary"
+            :disabled="busy || !canWrite"
+            @click="openNewFile"
+          >
+            <FilePlus :size="15" />{{ t("新建文件") }}
+          </button>
           <button
             type="button"
             class="secondary"
@@ -388,6 +442,21 @@ onBeforeUnmount(() => {
           {{ t("创建") }}
         </button>
         <button type="button" class="secondary" @click="cancelMkdir">
+          {{ t("取消") }}
+        </button>
+      </div>
+      <div v-if="newFileOpen" class="sfd-mkdir">
+        <input
+          ref="newFileInput"
+          v-model="newFileName"
+          :placeholder="t('新文件名（例如 index.html）')"
+          autocomplete="off"
+          @keyup.enter="confirmNewFile"
+        />
+        <button type="button" class="primary" :disabled="busy" @click="confirmNewFile">
+          {{ t("创建并编辑") }}
+        </button>
+        <button type="button" class="secondary" @click="cancelNewFile">
           {{ t("取消") }}
         </button>
       </div>
@@ -471,7 +540,7 @@ onBeforeUnmount(() => {
                   </button>
                 </td>
                 <td class="num">{{ entry.is_dir ? "—" : formatBytes(entry.size) }}</td>
-                <td class="mtime">{{ modifiedLabel(entry.modified) }}</td>
+                <td class="mtime">{{ modifiedLabel(entry.modified) || "—" }}</td>
                 <td class="ops">
                   <button
                     v-if="!entry.is_dir"
@@ -630,7 +699,8 @@ onBeforeUnmount(() => {
 .sfd-drawer {
   display: flex;
   flex-direction: column;
-  width: min(760px, 100%);
+  width: min(760px, 100vw);
+  max-width: 100vw;
   height: 100dvh;
   background: var(--surface);
   color: var(--text);
@@ -668,10 +738,12 @@ onBeforeUnmount(() => {
   color: var(--muted);
 }
 .sfd-heading h2 {
-  font-size: 22px;
+  font-size: 20px;
   margin: 4px 0 0;
   line-height: 1.3;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sfd-header > .icon-btn {
   margin-left: auto;
@@ -827,7 +899,7 @@ onBeforeUnmount(() => {
 
 .sfd-body {
   flex: 1;
-  min-height: 0;
+  min-height: 160px;
   overflow-y: auto;
   padding: 0 28px 20px;
   position: relative;
@@ -1147,6 +1219,17 @@ onBeforeUnmount(() => {
   }
   .sfd-banner {
     margin: 12px 20px 0;
+  }
+  .sfd-header {
+    padding: 16px 16px 14px;
+    gap: 10px;
+  }
+  .sfd-heading h2 {
+    font-size: 16px;
+  }
+  .sfd-visit {
+    padding: 6px 10px;
+    font-size: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

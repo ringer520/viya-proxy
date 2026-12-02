@@ -249,3 +249,49 @@ func TestPickChecksumUsesMajorityVote(t *testing.T) {
 		t.Fatalf("empty votes = %q/%d", got, n)
 	}
 }
+
+func TestExtractReleaseTagFromLocation(t *testing.T) {
+	cases := []struct {
+		loc  string
+		want string
+	}{
+		{"https://github.com/ringer520/viya-proxy/releases/tag/v0.8.0", "v0.8.0"},
+		{"https://ghfast.top/https://github.com/ringer520/viya-proxy/releases/tag/v0.8.0-rc.1?foo=bar", "v0.8.0-rc.1"},
+		{"/ringer520/viya-proxy/releases/tag/v1.2.3#notes", "v1.2.3"},
+		{"https://github.com/ringer520/viya-proxy/releases/latest", ""},
+		{"https://github.com/ringer520/viya-proxy/releases/tag/bad<tag>", ""},
+	}
+	for _, c := range cases {
+		if got := extractReleaseTagFromLocation(c.loc); got != c.want {
+			t.Errorf("extractReleaseTagFromLocation(%q) = %q, want %q", c.loc, got, c.want)
+		}
+	}
+}
+
+func TestFetchLatestReleaseWithFallback(t *testing.T) {
+	brokenAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "rate limited", http.StatusForbidden)
+	}))
+	defer brokenAPI.Close()
+
+	brokenMirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "bad gateway", http.StatusBadGateway)
+	}))
+	defer brokenMirror.Close()
+
+	redirectMirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://github.com/ringer520/viya-proxy/releases/tag/v0.8.0", http.StatusFound)
+	}))
+	defer redirectMirror.Close()
+
+	rel, err := fetchLatestReleaseWithFallback(brokenAPI.URL, []string{brokenMirror.URL, redirectMirror.URL}, 5*time.Second)
+	if err != nil {
+		t.Fatalf("expected mirror fallback to succeed, got err: %v", err)
+	}
+	if rel.Tag != "v0.8.0" {
+		t.Fatalf("rel.Tag = %q, want v0.8.0", rel.Tag)
+	}
+	if !strings.HasSuffix(rel.HTMLURL, "/releases/tag/v0.8.0") {
+		t.Fatalf("unexpected HTMLURL: %q", rel.HTMLURL)
+	}
+}

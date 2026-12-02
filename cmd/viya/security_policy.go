@@ -144,7 +144,7 @@ func (a *App) policyImpact(ctx context.Context, domain string, p SitePolicy) (se
 		if before == target || after == target {
 			result.Updated++
 			result.Sites = append(result.Sites, name)
-		} else {
+		} else if domain == "" || (domainUnder(before, domain) && domainUnder(after, domain)) {
 			result.Overridden++
 		}
 	}

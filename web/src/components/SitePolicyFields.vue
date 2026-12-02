@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import { Eye, EyeOff } from "@lucide/vue";
 import { t } from "../i18n";
+const showAuthPwd = ref(false);
 import { httpMethods, type SitePolicy } from "../policy";
 
 // Policy editors expose browser, IP and request controls. Authentication and
@@ -169,20 +171,33 @@ function toggleMethod(method: string, checked: boolean) {
           editing
             ? t("替换密码（留空保留原密码）")
             : t("Basic Auth 密码（至少 8 位）")
-        }}<input
-          :value="password"
-          type="text"
-          class="credential-input"
-          autocomplete="off"
-          autocapitalize="none"
-          spellcheck="false"
-          data-lpignore="true"
-          data-1p-ignore="true"
-          :required="!editing"
-          minlength="8"
-          @input="
-            emit('update:password', ($event.target as HTMLInputElement).value)
-          " /></label
+        }}
+        <div class="credential-input-wrap">
+          <input
+            :value="password"
+            :type="showAuthPwd ? 'text' : 'password'"
+            autocomplete="new-password"
+            autocapitalize="none"
+            spellcheck="false"
+            data-lpignore="true"
+            data-1p-ignore="true"
+            :required="!editing"
+            minlength="8"
+            @input="
+              emit('update:password', ($event.target as HTMLInputElement).value)
+            "
+          />
+          <button
+            type="button"
+            class="icon-btn credential-toggle"
+            :aria-label="showAuthPwd ? t('隐藏密码') : t('显示密码')"
+            @click="showAuthPwd = !showAuthPwd"
+          >
+            <EyeOff v-if="showAuthPwd" :size="15" />
+            <Eye v-else :size="15" />
+          </button>
+        </div>
+      </label
       ></template
     >
   </div>

@@ -12,8 +12,13 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules/@lucide/')) return 'icons'
-          if (id.includes('node_modules/@vue/') || id.includes('node_modules/vue/')) return 'vue'
+          if (
+            id.includes('node_modules/@vue/') ||
+            id.includes('node_modules/vue/') ||
+            id.includes('node_modules/alien-signals/')
+          ) {
+            return 'vue'
+          }
           return undefined
         },
       },

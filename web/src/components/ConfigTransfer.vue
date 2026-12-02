@@ -2,13 +2,14 @@
 import { apiFetch as fetch } from "../api";
 
 import {computed,ref,watch} from 'vue'
-import {Download,Upload,Archive,RefreshCw,KeyRound} from '@lucide/vue'
+import {Download,Upload,Archive,RefreshCw,KeyRound,Eye,EyeOff} from '@lucide/vue'
 import {t} from '../i18n'
 import {readOnly} from '../composables/useState'
 const props=defineProps<{csrf:string}>()
 const emit=defineEmits<{restored:[preferences:Record<string,string>,message:string]}>()
 const mode=ref<'export'|'import'>('export'),archive=ref<unknown>(null),busy=ref(false),error=ref(''),message=ref(''),confirmed=ref(false)
 const password=ref(''),passwordConfirm=ref(''),importPassword=ref(''),archiveEncrypted=ref(false)
+const showExportPwd=ref(false),showExportConfirm=ref(false),showImportPwd=ref(false)
 type Report={created:string;counts:Record<string,number>;files:number;preferences:number;encrypted?:boolean}
 const report=ref<Report|null>(null)
 const labels:Record<string,string>={dns_providers:t('DNS 凭据'),custom_certificates:t('上传证书'),managed_certificates:t('托管证书'),proxy_hosts:t('Web 站点'),layer4_rules:t('端口转发'),ddns_records:t('DDNS 任务'),ip_bans:t('IP 封禁'),panel_settings:t('面板与监听设置')}
@@ -29,8 +30,8 @@ async function restore(){if(!report.value||!confirmed.value||busy.value||readOnl
 <div class="transfer-content">
 <template v-if="mode==='export'">
 <p class="auth-hint">{{t('备份使用你设置的密码加密，文件中包含 DNS 凭据与证书私钥。密码不会保存在服务器，遗失后无法解密该文件。')}}</p>
-<label>{{t('备份密码（至少 8 位）')}}<input v-model="password" type="text" class="credential-input" autocomplete="off" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore="true" maxlength="1024" :disabled="busy"/></label>
-<label>{{t('确认备份密码')}}<input v-model="passwordConfirm" type="text" class="credential-input" autocomplete="off" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore="true" maxlength="1024" :disabled="busy"/></label>
+<label>{{t('备份密码（至少 8 位）')}}<div class="credential-input-wrap"><input v-model="password" :type="showExportPwd?'text':'password'" autocomplete="new-password" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore="true" maxlength="1024" :disabled="busy"/><button type="button" class="icon-btn credential-toggle" :aria-label="showExportPwd?t('隐藏密码'):t('显示密码')" @click="showExportPwd=!showExportPwd"><EyeOff v-if="showExportPwd" :size="15"/><Eye v-else :size="15"/></button></div></label>
+<label>{{t('确认备份密码')}}<div class="credential-input-wrap"><input v-model="passwordConfirm" :type="showExportConfirm?'text':'password'" autocomplete="new-password" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore="true" maxlength="1024" :disabled="busy"/><button type="button" class="icon-btn credential-toggle" :aria-label="showExportConfirm?t('隐藏密码'):t('显示密码')" @click="showExportConfirm=!showExportConfirm"><EyeOff v-if="showExportConfirm" :size="15"/><Eye v-else :size="15"/></button></div></label>
 <p v-if="password&&password.length<8" class="auth-hint">{{t('备份密码至少需要 8 个字符。')}}</p>
 <p v-else-if="passwordConfirm&&password!==passwordConfirm" class="error">{{t('两次输入的备份密码不一致。')}}</p>
 <button class="primary" :disabled="readOnly||busy||!passwordValid" @click="download"><Download :size="16"/>{{busy?t('正在保存…'):t('下载加密配置文件')}}</button>
@@ -39,7 +40,7 @@ async function restore(){if(!report.value||!confirmed.value||busy.value||readOnl
 <label>{{t('选择配置文件')}}<input type="file" accept=".json" :disabled="readOnly||busy" @change="inspect"/></label>
 <p v-if="awaitingPassword" class="auth-hint"><KeyRound :size="14"/>{{t('该备份已加密，请输入导出时设置的备份密码。')}}</p>
 <template v-if="awaitingPassword">
-<label>{{t('备份密码')}}<input v-model="importPassword" type="text" class="credential-input" autocomplete="off" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore="true" :disabled="readOnly||busy" @keyup.enter="readArchive()"/></label>
+<label>{{t('备份密码')}}<div class="credential-input-wrap"><input v-model="importPassword" :type="showImportPwd?'text':'password'" autocomplete="off" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore="true" :disabled="readOnly||busy" @keyup.enter="readArchive()"/><button type="button" class="icon-btn credential-toggle" :aria-label="showImportPwd?t('隐藏密码'):t('显示密码')" @click="showImportPwd=!showImportPwd"><EyeOff v-if="showImportPwd" :size="15"/><Eye v-else :size="15"/></button></div></label>
 <button class="secondary" :disabled="readOnly||busy||importPassword.length<8" @click="readArchive()"><RefreshCw :size="15"/>{{t('解密并预览')}}</button>
 </template>
 <p v-if="busy" role="status"><RefreshCw :size="15" class="spinning"/>{{t('正在检查配置…')}}</p>
@@ -61,7 +62,7 @@ async function restore(){if(!report.value||!confirmed.value||busy.value||readOnl
   letter-spacing: 0.01em;
   color: var(--muted);
 }
-.transfer-content > label:not(.transfer-confirm) > input {
+.transfer-content > label:not(.transfer-confirm) input {
   width: 100%;
   min-height: 38px;
   padding: 8px 11px;
@@ -72,12 +73,12 @@ async function restore(){if(!report.value||!confirmed.value||busy.value||readOnl
   font-size: 13px;
   font-weight: 500;
 }
-.transfer-content > label:not(.transfer-confirm) > input:focus {
+.transfer-content > label:not(.transfer-confirm) input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
   outline: none;
 }
-.transfer-content > label:not(.transfer-confirm) > input[type="file"] {
+.transfer-content > label:not(.transfer-confirm) input[type="file"] {
   padding: 7px 9px;
   font-size: 12px;
   cursor: pointer;

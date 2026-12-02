@@ -343,8 +343,8 @@ func (a *App) requireSession(next http.Handler, holdConfigLock bool) http.Handle
 			}
 		}
 		if holdConfigLock && r.Method != http.MethodGet {
-			a.configMu.Lock()
-			defer a.configMu.Unlock()
+			a.configMu.RLock()
+			defer a.configMu.RUnlock()
 		}
 		ctx := context.WithValue(requestOperation(r, session.username), sessionContextKey{}, session)
 		rec := &statusRecorder{ResponseWriter: w}

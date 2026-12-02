@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -145,6 +146,14 @@ func (a *App) recentProgramLogs(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		fail(w, 500, e)
 		return
+	}
+	if offset > 0 {
+		// Seeking into the tail can start mid-line; drop the partial prefix.
+		if idx := bytes.IndexByte(raw, '\n'); idx >= 0 {
+			raw = raw[idx+1:]
+		} else {
+			raw = nil
+		}
 	}
 	out := []map[string]any{}
 	for _, line := range strings.Split(string(raw), "\n") {

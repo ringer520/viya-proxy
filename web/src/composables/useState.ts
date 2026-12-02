@@ -36,6 +36,19 @@ export function guardWrite(): boolean {
 export const error = ref("");
 export const saving = ref(false);
 export const applyRetryVisible = ref(false);
+export const toastMessage = ref("");
+export const toastTone = ref<"ok" | "error">("ok");
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+export function showToast(message: string, tone: "ok" | "error" = "ok", durationMs = 2600) {
+  if (!message) return;
+  toastMessage.value = message;
+  toastTone.value = tone;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastMessage.value = "";
+    toastTimer = null;
+  }, durationMs);
+}
 
 // ---- data lists populated by load() ----
 export const hosts = ref<Host[]>([]);

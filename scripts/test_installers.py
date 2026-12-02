@@ -120,9 +120,17 @@ class InstallScriptMirrorTests(unittest.TestCase):
 
     def test_download_fallback_unwraps_mirror_prefix(self):
         # A URL that already points at a mirror must still fall back to the
-        # other mirrors, so the canonical GitHub address is extracted first.
-        self.assertIn('${url##*https://github.com/}', self.text)
+        # other mirrors without double-prefixing, so the canonical GitHub
+        # address is extracted first for both big-file ranking and small files.
+        self.assertIn('canonical_github_url()', self.text)
+        self.assertIn('${1##*https://github.com/}', self.text)
+        self.assertIn('raw_url=$(canonical_github_url "$url")', self.text)
         self.assertIn('if [ "$mirror_url" = "$url" ]', self.text)
+
+    def test_sample_speed_follows_redirects(self):
+        # GitHub release URLs return 302 redirects to object storage; without -L
+        # curl measures 0 bytes and every route ties at 0 B/s.
+        self.assertIn('curl -sL -o /dev/null -r 0-524287', self.text)
 
     def test_openwrt_bootstrap_exports_proxy(self):
         self.assertIn('export GH_PROXY', self.text)

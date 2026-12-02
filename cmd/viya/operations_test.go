@@ -42,7 +42,6 @@ func TestAccessGuardConfirmsOnlyAffectedDomainAndRestoresOldRule(t *testing.T) {
 	}
 	a := stabilityApp(t)
 	a.panelListen = "127.0.0.1:8181"
-	a.httpListen = ":18080"
 	a.adminListen = "127.0.0.1:2019"
 	if e := a.initListenerSites(); e != nil {
 		t.Fatal(e)

@@ -59,8 +59,8 @@ body:
       label: 复现步骤
       description: 从哪一步开始、点了什么、是否能稳定复现
       placeholder: |
-        1. 打开「文件与共享」
-        2. 新建一个 WebDAV 共享并绑定 HTTPS 监听器
+        1. 打开「Web 服务」
+        2. 新建一个反向代理站点并绑定 HTTPS 监听器
         3. …
     validations:
       required: true

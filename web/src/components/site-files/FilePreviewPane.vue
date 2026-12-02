@@ -152,10 +152,10 @@ defineExpose({
 </template>
 
 <style scoped>
-.sfd-preview { padding:16px; border-top:1px solid var(--line); flex:0 1 55vh; min-height:150px; overflow:auto; }
+.sfd-preview { padding:14px 16px; border-top:1px solid var(--line); flex:0 1 44dvh; max-height:48dvh; min-height:140px; overflow:auto; }
 .sfd-preview header { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:12px; }
 .sfd-preview header strong { flex:1; overflow-wrap:anywhere; }
-.sfd-preview textarea { width:100%; min-height:320px; max-height:55vh; resize:vertical; font:13px/1.7 ui-monospace,monospace; tab-size:2; white-space:pre; border:1px solid var(--line-strong); border-radius:9px; background:var(--surface-2); color:var(--text); padding:10px 12px; box-sizing:border-box; outline:none; }
+.sfd-preview textarea { width:100%; min-height:200px; max-height:34dvh; resize:vertical; font:13px/1.7 ui-monospace,monospace; tab-size:2; white-space:pre; border:1px solid var(--line-strong); border-radius:9px; background:var(--surface-2); color:var(--text); padding:10px 12px; box-sizing:border-box; outline:none; }
 .sfd-preview textarea:focus { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
 .sfd-image-preview {display:block; max-width:100%; max-height:50vh; object-fit:contain; margin:auto;}
 

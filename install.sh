@@ -103,12 +103,12 @@ download_once() {
 # throughput, so the fixed order in MIRRORS can pick a working-but-slow route.
 sample_speed() {
   url="$1"
-  # --max-filesize makes a server that ignores Range fail immediately instead of
-  # streaming the whole 27 MB archive into /dev/null just to time it. Throughput
-  # is computed from the transfer window only: on a 512 KiB sample, TLS and
-  # time-to-first-byte would otherwise dominate and flatten every fast mirror
-  # into the same few hundred KB/s.
-  metrics=$(curl -s -o /dev/null -r 0-524287 -m 6 --max-filesize 1048576 \
+  # -L follows GitHub release 302 redirects to object storage; --max-filesize
+  # makes a server that ignores Range fail immediately instead of streaming the
+  # whole 27 MB archive into /dev/null just to time it. Throughput is computed
+  # from the transfer window only: on a 512 KiB sample, TLS and TTFB would
+  # otherwise dominate and flatten every fast mirror into the same few hundred KB/s.
+  metrics=$(curl -sL -o /dev/null -r 0-524287 -m 6 --max-filesize 1048576 \
     -w '%{size_download} %{time_total} %{time_starttransfer}' "$url" 2>/dev/null || true)
   # shellcheck disable=SC2086
   set -- $metrics
@@ -120,6 +120,21 @@ sample_speed() {
   }'
 }
 
+# Strip any leading mirror prefix and return the canonical GitHub URL.
+canonical_github_url() {
+  case "$1" in
+    https://github.com/*|https://raw.githubusercontent.com/*)
+      printf '%s\n' "$1"
+      ;;
+    *https://github.com/*)
+      printf 'https://github.com/%s\n' "${1##*https://github.com/}"
+      ;;
+    *https://raw.githubusercontent.com/*)
+      printf 'https://raw.githubusercontent.com/%s\n' "${1##*https://raw.githubusercontent.com/}"
+      ;;
+  esac
+}
+
 # Print the candidates fastest-first, keeping failures at the end so the caller
 # still tries them. Falls back to the plain URL when curl is unavailable or the
 # sampling produced nothing usable.
@@ -129,11 +144,15 @@ rank_download_routes() {
     printf '%s\n' "$url"
     return 0
   fi
+  raw_url=$(canonical_github_url "$url")
   ranked=$(
     {
       printf '%s\n' "$url"
-      for mirror in $MIRRORS; do printf '%s\n' "${mirror}${url}"; done
-      [ -z "${GH_PROXY:-}" ] || printf '%s\n' "${GH_PROXY}${url}"
+      if [ -n "$raw_url" ]; then
+        printf '%s\n' "$raw_url"
+        [ -z "${GH_PROXY:-}" ] || printf '%s\n' "${GH_PROXY}${raw_url}"
+        for mirror in $MIRRORS; do printf '%s\n' "${mirror}${raw_url}"; done
+      fi
     } | awk '!seen[$0]++' | while IFS= read -r candidate; do
       printf '%s %s\n' "$(sample_speed "$candidate")" "$candidate"
     done | sort -k1,1 -rn | awk '{ sub(/^[^ ]+ /, ""); print }'
@@ -177,18 +196,7 @@ EOF
     return 0
   fi
 
-  raw_url=""
-  case "$url" in
-    https://github.com/*|https://raw.githubusercontent.com/*)
-      raw_url="$url"
-      ;;
-    *https://github.com/*)
-      raw_url="https://github.com/${url##*https://github.com/}"
-      ;;
-    *https://raw.githubusercontent.com/*)
-      raw_url="https://raw.githubusercontent.com/${url##*https://raw.githubusercontent.com/}"
-      ;;
-  esac
+  raw_url=$(canonical_github_url "$url")
   if [ -n "$raw_url" ]; then
     for mirror in $MIRRORS; do
       mirror_url="${mirror}${raw_url}"
@@ -200,17 +208,6 @@ EOF
         return 0
       fi
     done
-  fi
-
-  # Nothing answered at a usable speed. Retry the original URL with the speed
-  # guard removed and a much longer ceiling: a genuinely slow line must still be
-  # able to install, which the old --max-time 600 download allowed.
-  if [ "$mode" = big ]; then
-    echo "==> No route reached 120 KB/s; downloading from $url without the speed guard."
-    echo "    This can take several minutes on a slow link; progress is shown below."
-    if download_once "$url" "$dest" slow; then
-      return 0
-    fi
   fi
 
   echo "Error: failed to download $url" >&2

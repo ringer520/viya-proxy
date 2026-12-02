@@ -23,7 +23,7 @@ func newTestApp(t *testing.T) (*App, *sql.DB) {
 		CREATE TABLE IF NOT EXISTS panel_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
-	return &App{db: db, adminListen: "127.0.0.1:2019", httpListen: ":8080"}, db
+	return &App{db: db, adminListen: "127.0.0.1:2019"}, db
 }
 
 func TestLayer4ConflictDetectsSamePortAndProtocol(t *testing.T) {
@@ -48,7 +48,7 @@ func TestLayer4ConflictRejectsReservedPorts(t *testing.T) {
 	app, db := newTestApp(t)
 	defer db.Close()
 	request := httptest.NewRequest("POST", "/api/v1/layer4-rules", nil)
-	for _, port := range []int{2019, 8080} {
+	for _, port := range []int{2019} {
 		rule := Layer4Rule{Name: "x", ListenAddress: "0.0.0.0", ListenPort: port, Upstream: "192.168.1.10:80", Protocol: "tcp"}
 		if err := app.checkLayer4Conflict(request, 0, rule); err == nil {
 			t.Fatalf("port %d is reserved and must be rejected", port)

@@ -34,8 +34,6 @@ func sampleHost() Host {
 		RootPath:              "",
 		SpaFallback:           true,
 		Browse:                true,
-		WebDAV:                true,
-		WebDAVWrite:           true,
 		RedirectTarget:        "",
 		RedirectStatus:        0,
 		RedirectKeepPath:      true,
@@ -95,7 +93,7 @@ func TestHostWriteReadRoundTrip(t *testing.T) {
 		if got.Name != want.Name || got.Domain != want.Domain || got.ListenerID != want.ListenerID ||
 			got.Upstream != want.Upstream || got.TLSMode != want.TLSMode || got.Path != want.Path ||
 			got.IconColor != want.IconColor || !got.Enabled || !got.SpaFallback || !got.Browse ||
-			!got.WebDAV || !got.WebDAVWrite || !got.RedirectKeepPath || !got.HideServer ||
+			!got.RedirectKeepPath || !got.HideServer ||
 			!got.StripPrefix || !got.Streaming || !got.UpstreamSkipTLSVerify {
 			t.Fatalf("%s: scalar or boolean column lost: %+v", stage, got)
 		}

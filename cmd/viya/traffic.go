@@ -295,6 +295,9 @@ func (a *App) ingestTrafficFile(path string) error {
 	if err != nil {
 		return err
 	}
+	if a.isTrafficFileComplete(path, info) {
+		return nil
+	}
 	// Offset and completion belong to the path, not to the shared content
 	// identity. traffic_cursors is consulted only when a log appears under a
 	// new name after rotation, or when an existing path changes identity.
@@ -312,6 +315,7 @@ func (a *App) ingestTrafficFile(path string) error {
 		// Rotated logs never change once complete; skip them without paying for a
 		// gzip header decompression every two seconds.
 		if complete != 0 && indexedSize == info.Size() && indexedMtime == info.ModTime().UnixNano() {
+			a.markTrafficFileComplete(path, info)
 			return nil
 		}
 	}
@@ -448,6 +452,14 @@ func (a *App) ingestTrafficFile(path string) error {
 		return err
 	}
 	defer tx.Rollback()
+	l4Agg := map[trafficDayKey]*trafficCounters{}
+	siteAgg := map[trafficDayKey]*trafficCounters{}
+	type errorHourKey struct {
+		siteID int64
+		hour   int64
+		status int
+	}
+	errAgg := map[errorHourKey]int64{}
 	start := offset
 	for offset-start < 4<<20 {
 		line, e := reader.ReadBytes('\n')
@@ -481,9 +493,15 @@ func (a *App) ingestTrafficFile(path string) error {
 				continue
 			}
 			hour := int64(event.Time) / 3600 * 3600
-			if _, err = tx.ExecContext(a.ctx, `INSERT INTO layer4_traffic_hours(rule_id,hour,connections,upload,download) VALUES(?,?,1,?,?) ON CONFLICT(rule_id,hour) DO UPDATE SET connections=connections+1,upload=upload+excluded.upload,download=download+excluded.download`, ruleID, hour, int64(l4.Read), int64(l4.Written)); err != nil {
-				return err
+			key := trafficDayKey{ruleID, hour}
+			c := l4Agg[key]
+			if c == nil {
+				c = &trafficCounters{}
+				l4Agg[key] = c
 			}
+			c.Requests++
+			c.Upload += int64(l4.Read)
+			c.Download += int64(l4.Written)
 			continue
 		}
 		if l4Source {
@@ -515,23 +533,60 @@ func (a *App) ingestTrafficFile(path string) error {
 			event.Download = 0
 		}
 		hour := int64(event.Time) / 3600 * 3600
-		failures := 0
+		failures := int64(0)
 		if event.Status >= 400 {
 			failures = 1
+			errAgg[errorHourKey{id, hour, event.Status}]++
 		}
-		_, err = tx.ExecContext(a.ctx, `INSERT INTO traffic_hours(site_id,hour,requests,errors,upload,download) VALUES(?,?,1,?,?,?) ON CONFLICT(site_id,hour) DO UPDATE SET requests=requests+1,errors=errors+excluded.errors,upload=upload+excluded.upload,download=download+excluded.download`, id, hour, failures, event.Upload, event.Download)
-		if err != nil {
-			return err
+		key := trafficDayKey{id, hour}
+		c := siteAgg[key]
+		if c == nil {
+			c = &trafficCounters{}
+			siteAgg[key] = c
 		}
-		// Only an aggregate of failures is kept. The request line, client IP and
-		// user agent are deliberately not stored, so no per-request log survives
-		// the ingest. traffic_hours already carries the error count; this table
-		// adds the status-code breakdown the panel needs.
-		if failures != 0 {
-			if _, err = tx.ExecContext(a.ctx, `INSERT INTO site_error_hours(site_id,hour,status,count) VALUES(?,?,?,1) ON CONFLICT(site_id,hour,status) DO UPDATE SET count=count+1`, id, hour, event.Status); err != nil {
+		c.Requests++
+		c.Errors += failures
+		c.Upload += event.Upload
+		c.Download += event.Download
+	}
+	if len(l4Agg) > 0 {
+		stmt, prepErr := tx.PrepareContext(a.ctx, `INSERT INTO layer4_traffic_hours(rule_id,hour,connections,upload,download) VALUES(?,?,?,?,?) ON CONFLICT(rule_id,hour) DO UPDATE SET connections=connections+excluded.connections,upload=upload+excluded.upload,download=download+excluded.download`)
+		if prepErr != nil {
+			return prepErr
+		}
+		for key, c := range l4Agg {
+			if _, err = stmt.ExecContext(a.ctx, key.id, key.day, c.Requests, c.Upload, c.Download); err != nil {
+				stmt.Close()
 				return err
 			}
 		}
+		stmt.Close()
+	}
+	if len(siteAgg) > 0 {
+		stmt, prepErr := tx.PrepareContext(a.ctx, `INSERT INTO traffic_hours(site_id,hour,requests,errors,upload,download) VALUES(?,?,?,?,?,?) ON CONFLICT(site_id,hour) DO UPDATE SET requests=requests+excluded.requests,errors=errors+excluded.errors,upload=upload+excluded.upload,download=download+excluded.download`)
+		if prepErr != nil {
+			return prepErr
+		}
+		for key, c := range siteAgg {
+			if _, err = stmt.ExecContext(a.ctx, key.id, key.day, c.Requests, c.Errors, c.Upload, c.Download); err != nil {
+				stmt.Close()
+				return err
+			}
+		}
+		stmt.Close()
+	}
+	if len(errAgg) > 0 {
+		stmt, prepErr := tx.PrepareContext(a.ctx, `INSERT INTO site_error_hours(site_id,hour,status,count) VALUES(?,?,?,?) ON CONFLICT(site_id,hour,status) DO UPDATE SET count=count+excluded.count`)
+		if prepErr != nil {
+			return prepErr
+		}
+		for key, count := range errAgg {
+			if _, err = stmt.ExecContext(a.ctx, key.siteID, key.hour, key.status, count); err != nil {
+				stmt.Close()
+				return err
+			}
+		}
+		stmt.Close()
 	}
 	// A shorter reader must never move the shared content cursor backwards.
 	if _, err = tx.ExecContext(a.ctx, `INSERT INTO traffic_cursors(generation,offset,complete) VALUES(?,?,?) ON CONFLICT(generation) DO UPDATE SET offset=MAX(traffic_cursors.offset,excluded.offset),complete=MAX(traffic_cursors.complete,excluded.complete)`, generation, offset, complete); err != nil {
@@ -540,7 +595,32 @@ func (a *App) ingestTrafficFile(path string) error {
 	if _, err = tx.ExecContext(a.ctx, `INSERT INTO traffic_files(path,size,mtime,offset,complete,generation) VALUES(?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,offset=excluded.offset,complete=excluded.complete,generation=excluded.generation`, path, info.Size(), info.ModTime().UnixNano(), offset, complete, generation); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if complete != 0 {
+		a.markTrafficFileComplete(path, info)
+	}
+	return nil
+}
+
+func (a *App) isTrafficFileComplete(path string, info os.FileInfo) bool {
+	a.trafficStatMu.Lock()
+	defer a.trafficStatMu.Unlock()
+	if a.trafficFileStat == nil {
+		return false
+	}
+	entry, ok := a.trafficFileStat[path]
+	return ok && entry.complete && entry.size == info.Size() && entry.mtime == info.ModTime().UnixNano()
+}
+
+func (a *App) markTrafficFileComplete(path string, info os.FileInfo) {
+	a.trafficStatMu.Lock()
+	defer a.trafficStatMu.Unlock()
+	if a.trafficFileStat == nil {
+		a.trafficFileStat = make(map[string]trafficStatEntry)
+	}
+	a.trafficFileStat[path] = trafficStatEntry{size: info.Size(), mtime: info.ModTime().UnixNano(), complete: true}
 }
 
 // trafficWindow resolves ?range= into an hour count. Presets cover 24h/7d/30d

@@ -119,7 +119,7 @@ import { automaticCertificates, certError, certForm, openManagedCert, removeAuto
           {{
             hasListFilter
               ? t("未找到匹配的托管证书。")
-              : t("尚未申请证书，可从右上角申请证书。")
+              : t("尚未申请证书，可点击上方“申请证书”按钮添加。")
           }}
         </div>
         <p class="certificate-note">

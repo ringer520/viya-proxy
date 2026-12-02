@@ -13,7 +13,7 @@ import { emptySecurityHeaders, type SitePolicy } from "../policy";
 import type { AccessLogEvent, Host, SiteGroup } from "../types";
 import { applyRetryVisible, confirmDeletion, csrfToken, deleteConfirmOptionResult, error, guardWrite, hosts, listSearch, matchesSearch, matchesStatus, saving } from "./useState";
 import { load, performDelete } from "./useRefresh";
-import { ArrowRight, Folder, FolderOpen, Globe2 } from "@lucide/vue";
+import { ArrowRight, Folder, Globe2 } from "@lucide/vue";
 
 // The three site kinds, each with a stable theme-aware accent color so the
 // type picker (and the list rows) can tell them apart at a glance.
@@ -41,21 +41,7 @@ export const siteTypeOptions = [
   },
 ] as const;
 
-// File services live on their own page: a shared directory published for
-// browser browsing plus optional WebDAV, so they are not offered as a Web
-// service type any more.
-export const fileServiceType = {
-  value: "files",
-  label: t("文件服务"),
-  desc: t("共享目录 · WebDAV"),
-  color: "var(--metric-memory)",
-  icon: FolderOpen,
-} as const;
-
-/** Web services (proxy / static / redirect) — everything except file services. */
-export const webHosts = computed(() =>
-  hosts.value.filter((host) => host.type !== "files"),
-);
+export const webHosts = computed(() => hosts.value);
 
 // ---- enable/disable toggle ----
 export const hostToggling = ref<Record<number, boolean>>({});
@@ -230,8 +216,6 @@ export const form = ref({
   type: "proxy",
   root_path: "",
   browse: false,
-  webdav: false,
-  webdav_write: false,
   redirect_target: "",
   redirect_status: 301,
   redirect_keep_path: true,
@@ -464,7 +448,7 @@ export function openCreate(parentDomain?: string, type: Host["type"] = "proxy") 
     dns_provider_id: "",
     custom_certificate_id: "",
     custom_headers: {},
-    basic_auth_enabled: type === "files",
+    basic_auth_enabled: false,
     basic_auth_user: "",
     basic_auth_password: "",
     ip_allowlist: [] as string[],
@@ -473,9 +457,7 @@ export function openCreate(parentDomain?: string, type: Host["type"] = "proxy") 
     rate_limit_window: "1s",
     type,
     root_path: "",
-    browse: type === "files",
-    webdav: type === "files",
-    webdav_write: false,
+    browse: false,
     redirect_target: "",
     redirect_status: 301,
     redirect_keep_path: true,
@@ -537,8 +519,6 @@ export function openEdit(host: Host) {
     type: host.type || "proxy",
     root_path: host.root_path || "",
     browse: !!host.browse,
-    webdav: !!host.webdav,
-    webdav_write: !!host.webdav_write,
     redirect_target: host.redirect_target || "",
     redirect_status: host.redirect_status || 301,
     redirect_keep_path: host.redirect_keep_path !== false,
@@ -612,8 +592,6 @@ export function cloneHost(host: Host) {
     type: host.type || "proxy",
     root_path: host.root_path || "",
     browse: !!host.browse,
-    webdav: !!host.webdav,
-    webdav_write: !!host.webdav_write,
     redirect_target: host.redirect_target || "",
     redirect_status: host.redirect_status || 301,
     redirect_keep_path: host.redirect_keep_path !== false,
@@ -760,10 +738,7 @@ export async function save() {
 export async function remove(host: Host) {
   if (!guardWrite()) return;
   const staticSite = host.type === "static";
-  const fileService = host.type === "files";
-  const message = fileService
-    ? tr`确认删除文件服务“${host.domain}”？共享目录里的文件会保留。`
-    : tr`确认删除 Web 服务“${host.domain}”？`;
+  const message = tr`确认删除 Web 服务“${host.domain}”？`;
   if (!(await confirmDeletion(
     message,
     "确认删除",

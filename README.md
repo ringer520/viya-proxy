@@ -16,7 +16,7 @@
 
 <p align="center"><img src="docs/screenshots/02-overview.webp" alt="Viya 运行概览：资源、流量趋势与待处理异常"></p>
 
-**目录**：[快速开始](#快速开始) · [安全提示](#安全提示) · [功能概览](#功能概览) · [界面预览](#界面预览) · [安装](#安装) · [备份与恢复](#备份与恢复) · [从源码构建](#从源码构建) · [卸载](#卸载) · [文件与共享](docs/文件服务权限.md)
+**目录**：[快速开始](#快速开始) · [安全提示](#安全提示) · [功能概览](#功能概览) · [界面预览](#界面预览) · [安装](#安装) · [备份与恢复](#备份与恢复) · [从源码构建](#从源码构建) · [卸载](#卸载)
 
 ## 快速开始
 
@@ -90,7 +90,6 @@ sudo systemctl restart viya
 - **主密钥单独保管。** `/etc/viya/secrets/master.key` 决定 DNS 凭据能否解密。它和备份放在一起，等于没有加密。
 - **配置导出含业务凭据与证书**，不要公开分享。
 - **反代到面板的机器必须写进 `VIYA_TRUSTED_PROXIES`。** 否则所有访客看起来是同一个 IP，登录限流、地区封禁、审计日志会一起失真；勾了「强制 HTTPS」还会 308 循环。
-- **共享目录务必开启访问认证。** 文件服务站点若未设置 Basic Auth，任何知道地址的人都能访问；开启写入时风险更高。权限边界见[文件与共享](docs/文件服务权限.md)。
 
 ## 功能概览
 
@@ -104,7 +103,6 @@ sudo systemctl restart viya
 | 访问安全 | IP/CIDR 封禁、访问控制、登录限流、自动封禁、安全响应头 |
 | 运行维护 | 资源监控、访问日志、程序日志、流量趋势（最长 90 天）、加密配置导出与导入、自动恢复点（保留 5 个） |
 | 账户与界面 | 管理员与只读账号、中英文、六套基础主题与三套二次元主题 |
-| 文件与共享 | 静态站点与共享目录集中管理（上传、编辑、重命名、删除）、WebDAV 共享（HTTPS、访问认证、读写开关）；入口默认隐藏，可在面板设置里打开 |
 
 ## 界面预览
 
@@ -163,7 +161,7 @@ curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.s
 固定版本安装：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v0.7.2 sh
+curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v0.8.0 sh
 ```
 
 环境变量必须放在管道右侧。
@@ -269,7 +267,7 @@ uci commit uhttpd && /etc/init.d/uhttpd restart
 
 ```sh
 wget -O /tmp/viya-install.sh https://raw.githubusercontent.com/ringer520/viya-proxy/main/deploy/install-openwrt.sh
-VERSION=v0.7.2 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
+VERSION=v0.8.0 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
 ```
 
 需要 `curl` 或 `wget`、`tar`、`sha256sum`、`netstat`、UCI 与 HTTPS CA 证书（opkg 系安装 `ca-bundle`，apk 系安装 `ca-certificates`）。`/opt` 必须是持久化目录或已挂载的外部存储，下载解压还需 `/tmp` 约 128 MiB 可用空间。安装器不会自动开放 WAN 端口。小内存路由器建议挂外部存储或改用独立 Linux 主机。

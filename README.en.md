@@ -16,7 +16,7 @@
 
 <p align="center"><img src="docs/screenshots/02-overview.webp" alt="Viya overview: resources, traffic trends and pending issues"></p>
 
-**Contents:** [Quick start](#quick-start) · [Security](#security) · [Features](#features) · [Screenshots](#screenshots) · [Installation](#installation) · [Backups](#backups-and-restore) · [Build from source](#build-from-source) · [Uninstall](#uninstall) · [Files & Shares](docs/文件服务权限.md)
+**Contents:** [Quick start](#quick-start) · [Security](#security) · [Features](#features) · [Screenshots](#screenshots) · [Installation](#installation) · [Backups](#backups-and-restore) · [Build from source](#build-from-source) · [Uninstall](#uninstall)
 
 ## Quick start
 
@@ -90,7 +90,6 @@ sudo systemctl restart viya
 - **Keep the master key separate.** `/etc/viya/secrets/master.key` decides whether stored DNS credentials can be decrypted. Storing it next to the backup means the credentials are not encrypted at all.
 - **Exported configuration contains live credentials and certificates.** Do not share it.
 - **Any reverse proxy in front of the panel must be in `VIYA_TRUSTED_PROXIES`.** Otherwise every visitor looks like one address, which breaks login throttling, region bans and the audit log, and turns "force HTTPS" into a redirect loop.
-- **Always require authentication on shared folders.** A file service site without Basic Auth is reachable by anyone who knows the address, and enabling write access raises the risk further. See [Files & Shares](docs/文件服务权限.md) (Chinese) for the permission boundaries.
 
 ## Features
 
@@ -104,7 +103,6 @@ sudo systemctl restart viya
 | Access control | IP/CIDR bans, access rules, login throttling, automatic banning, security headers |
 | Operations | Resource monitoring, access and program logs, traffic trends up to 90 days, configuration history, backup and restore |
 | Accounts and UI | Administrator and read-only accounts, Chinese/English, six base themes plus three anime themes |
-| Files & Shares | Static sites and shared folders in one hub (upload, edit, rename, delete), WebDAV shares with HTTPS, authentication and a read/write switch; entry hidden by default, enable it in panel settings |
 
 ## Screenshots
 
@@ -163,7 +161,7 @@ With a host firewall enabled, allow the panel TCP port from your LAN as well as 
 Pin a release:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v0.7.2 sh
+curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v0.8.0 sh
 ```
 
 Environment variables must stay on the right side of the pipe.
@@ -263,7 +261,7 @@ Pin a version and port:
 
 ```sh
 wget -O /tmp/viya-install.sh https://raw.githubusercontent.com/ringer520/viya-proxy/main/deploy/install-openwrt.sh
-VERSION=v0.7.2 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
+VERSION=v0.8.0 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
 ```
 
 Requires `curl` or `wget`, `tar`, `sha256sum`, `netstat`, UCI and HTTPS CA certificates (`ca-bundle` on opkg systems, `ca-certificates` on apk systems). `/opt` must be persistent or an attached external volume, and downloads need roughly 128 MiB free in `/tmp`. The installer never opens WAN ports on its own. On low-memory routers, prefer external storage or a separate Linux host.

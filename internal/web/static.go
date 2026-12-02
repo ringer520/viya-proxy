@@ -16,6 +16,10 @@ func Handler() http.Handler {
 	if err != nil {
 		panic(err)
 	}
+	return newStaticHandler(root)
+}
+
+func newStaticHandler(root fs.FS) http.Handler {
 	fileServer := http.FileServer(http.FS(root))
 	cache := newGzipCache()
 
@@ -24,13 +28,18 @@ func Handler() http.Handler {
 		if name == "" {
 			name = "index.html"
 		}
-		if _, err := fs.Stat(root, name); err != nil {
-			// SPA 兜底：未知路径一律回到 index.html
+		if strings.HasSuffix(name, ".br") {
+			http.NotFound(w, r)
+			return
+		}
+		if info, err := fs.Stat(root, name); err != nil || info.IsDir() {
+			// SPA 兜底：未知路径或目录一律回到 index.html，避免暴露 /assets/ 目录列表
 			name = "index.html"
 			r = r.Clone(r.Context())
 			r.URL.Path = "/"
 		}
 		setCacheControl(w, name)
+		setVaryHeader(w, root, name)
 		if serveNotModified(w, r, etagFor(root, name)) {
 			return
 		}

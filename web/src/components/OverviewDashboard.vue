@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onActivated, onDeactivated, ref } from 'vue'
 import { Globe2, Cable, RefreshCw, ArrowUpRight, ShieldCheck, CircleAlert, Check, Clock3, Activity } from '@lucide/vue'
 import { t, tr, language } from '../i18n'
 import ErrorLocations from './ErrorLocations.vue'
@@ -20,7 +20,10 @@ const errorsOpen = ref(false)
 const attentionPanel = ref<HTMLElement | null>(null)
 const rangeReady = computed(() => trafficRange.value === trafficLoadedRange.value)
 function showAttention() {attentionPanel.value?.scrollIntoView({behavior:reducedMotion.value?'instant':'smooth',block:'center'})}
-const activeSampling = computed(() => autoRefresh.value && (!pauseHidden.value || !documentHidden.value))
+const pageActive = ref(true)
+onActivated(() => { pageActive.value = true })
+onDeactivated(() => { pageActive.value = false })
+const activeSampling = computed(() => pageActive.value && autoRefresh.value && (!pauseHidden.value || !documentHidden.value))
 const alerts = computed(() => [
   ...(!online.value ? [{ key:'engine', title:t('引擎未就绪'), detail:t('检查引擎与配置应用状态'), href:'#access-logs', host:undefined }] : []),
   ...hosts.value.filter(h => h.enabled && h.type === 'proxy' && upstreamHealth.value[String(h.id)]?.ok === false).map(h => ({ key:'site-'+h.id, title:h.name || h.domain, detail:t('上游无响应'), href:'#proxy-sites', host:h })),

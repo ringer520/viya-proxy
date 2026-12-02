@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -141,7 +142,47 @@ func validWebhookURL(raw string) bool {
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return false
 	}
-	return parsed.Host != ""
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if host == "" {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLinkLocalUnicast() {
+		return false
+	}
+	return host != "169.254.169.254" && host != "metadata.google.internal"
+}
+
+func (a *App) validAlertWebhookURL(raw string) bool {
+	if !validWebhookURL(raw) {
+		return false
+	}
+	if a.adminListen == "" {
+		return true
+	}
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	adminHost, adminPort, splitErr := net.SplitHostPort(a.adminListen)
+	if splitErr != nil || adminPort == "" {
+		return true
+	}
+	reqPort := parsed.Port()
+	if reqPort == "" {
+		if parsed.Scheme == "https" {
+			reqPort = "443"
+		} else {
+			reqPort = "80"
+		}
+	}
+	if reqPort != adminPort {
+		return true
+	}
+	reqHost := parsed.Hostname()
+	if ip := net.ParseIP(reqHost); ip != nil && ip.IsLoopback() {
+		return false
+	}
+	return !strings.EqualFold(reqHost, "localhost") && !strings.EqualFold(reqHost, adminHost)
 }
 
 func redactWebhookURL(raw string) string {
@@ -172,11 +213,11 @@ func (a *App) updateAlertSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.WebhookURL = strings.TrimSpace(input.WebhookURL)
-	if input.Enabled && !validWebhookURL(input.WebhookURL) {
+	if input.Enabled && !a.validAlertWebhookURL(input.WebhookURL) {
 		fail(w, http.StatusBadRequest, errors.New("Webhook 必须是 http 或 https 地址"))
 		return
 	}
-	if input.WebhookURL != "" && !validWebhookURL(input.WebhookURL) {
+	if input.WebhookURL != "" && !a.validAlertWebhookURL(input.WebhookURL) {
 		fail(w, http.StatusBadRequest, errors.New("Webhook 必须是 http 或 https 地址"))
 		return
 	}

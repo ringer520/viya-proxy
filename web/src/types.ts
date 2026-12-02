@@ -42,8 +42,6 @@ export type Host = {
   root_path?: string;
   spa_fallback?: boolean;
   browse?: boolean;
-  webdav?: boolean;
-  webdav_write?: boolean;
   redirect_target?: string;
   redirect_status?: number;
   redirect_keep_path?: boolean;

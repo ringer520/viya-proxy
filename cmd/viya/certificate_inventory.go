@@ -115,29 +115,21 @@ func (a *App) certificateSources(ctx context.Context, hosts []Host) (map[int64]C
 		if e != nil || d.IsDir() || !strings.HasSuffix(path, ".crt") {
 			return nil
 		}
-		raw, e := os.ReadFile(path)
-		if e != nil {
-			return nil
-		}
-		block, _ := pem.Decode(raw)
-		if block == nil {
-			return nil
-		}
-		cert, e := x509.ParseCertificate(block.Bytes)
-		if e != nil {
+		leaf, ok := a.readCachedCertLeaf(path, d)
+		if !ok {
 			return nil
 		}
 		for id, source := range result {
-			if source.Kind != "custom" && source.Domain != "" && certificateMatchesDomain(cert.DNSNames, source.Domain) {
+			if source.Kind != "custom" && source.Domain != "" && certificateMatchesDomain(leaf.dnsNames, source.Domain) {
 				if source.NotAfter != "" {
 					existing, e := time.Parse(time.RFC3339, source.NotAfter)
-					if e == nil && !cert.NotAfter.After(existing) {
+					if e == nil && !leaf.notAfter.After(existing) {
 						continue
 					}
 				}
-				source.NotAfter = cert.NotAfter.UTC().Format("2006-01-02T15:04:05Z")
+				source.NotAfter = leaf.notAfter.UTC().Format("2006-01-02T15:04:05Z")
 				source.Status = "issued"
-				if cert.NotAfter.Before(time.Now()) {
+				if leaf.notAfter.Before(time.Now()) {
 					source.Status = "expired"
 				}
 				result[id] = source
@@ -146,6 +138,47 @@ func (a *App) certificateSources(ctx context.Context, hosts []Host) (map[int64]C
 		return nil
 	})
 	return result, nil
+}
+
+func (a *App) readCachedCertLeaf(path string, d os.DirEntry) (certLeafEntry, bool) {
+	info, err := d.Info()
+	if err != nil {
+		return certLeafEntry{}, false
+	}
+	size, mtime := info.Size(), info.ModTime().UnixNano()
+	a.certLeafMu.Lock()
+	if a.certLeafCache != nil {
+		if cached, ok := a.certLeafCache[path]; ok && cached.size == size && cached.mtime == mtime {
+			a.certLeafMu.Unlock()
+			return cached, true
+		}
+	}
+	a.certLeafMu.Unlock()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return certLeafEntry{}, false
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil {
+		return certLeafEntry{}, false
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return certLeafEntry{}, false
+	}
+	entry := certLeafEntry{
+		size:     size,
+		mtime:    mtime,
+		dnsNames: cert.DNSNames,
+		notAfter: cert.NotAfter,
+	}
+	a.certLeafMu.Lock()
+	if a.certLeafCache == nil {
+		a.certLeafCache = make(map[string]certLeafEntry)
+	}
+	a.certLeafCache[path] = entry
+	a.certLeafMu.Unlock()
+	return entry, true
 }
 func caddyCertificateRoot(a *App) string {
 	return filepath.Join(env("XDG_DATA_HOME", filepath.Join(env("HOME", a.dataDir), ".local", "share")), "caddy", "certificates")

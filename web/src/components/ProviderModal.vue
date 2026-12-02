@@ -4,6 +4,7 @@ import { Eye, EyeOff } from "@lucide/vue";
 import { t } from "../i18n";
 import {
   editingProviderID,
+  originalProviderType,
   providerError,
   providerFields,
   providerForm,
@@ -29,6 +30,13 @@ const fieldLabels: Record<string, string> = {
   user: "用户名",
   auth_token: "API Token",
 };
+const credentialsRequired = computed(() => {
+  if (editingProviderID.value === null) return true;
+  if (providerForm.value.provider_type !== originalProviderType.value) return true;
+  const fields = providerFields[providerForm.value.provider_type] || [];
+  return fields.some((f) => Boolean(providerForm.value.credentials[f]?.trim()));
+});
+
 const publicFields = new Set(["user", "secret_id", "access_key_id"]);
 
 function fieldLabel(field: string) {
@@ -107,7 +115,7 @@ const namePlaceholder = computed(() => {
             spellcheck="false"
             data-lpignore="true"
             data-1p-ignore="true"
-            required
+            :required="credentialsRequired"
           />
           <button
             v-if="!publicFields.has(field)"
@@ -124,9 +132,13 @@ const namePlaceholder = computed(() => {
       </label>
       <p class="auth-hint">
         {{
-          t(
-            "使用仅具备所需 DNS 区域写入权限的 API 凭据。密钥不会再次回显。替换凭据时请重新输入全部必要字段。",
-          )
+          editingProviderID === null
+            ? t(
+                "使用仅具备所需 DNS 区域写入权限的 API 凭据。密钥不会再次回显。",
+              )
+            : t(
+                "仅修改名称时可将密钥留空直接保存；如需替换凭据，请填写全部必要字段。",
+              )
         }}
       </p>
       <p v-if="providerError" class="error">{{ providerError }}</p>
@@ -143,7 +155,15 @@ const namePlaceholder = computed(() => {
         <button type="button" class="secondary" @click="showProvider = false">
           {{ t("取消") }}</button
         ><button class="primary" :disabled="saving">
-          {{ saving ? t("加密保存中…") : t("加密并保存") }}
+          {{
+            editingProviderID !== null && !credentialsRequired
+              ? saving
+                ? t("保存中…")
+                : t("保存名称")
+              : saving
+                ? t("加密保存中…")
+                : t("加密并保存")
+          }}
         </button>
       </div>
     </form>

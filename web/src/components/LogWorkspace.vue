@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { apiFetch as fetch } from "../api";
 
-import { ref, computed, onMounted, onBeforeUnmount,watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch } from 'vue'
 import { ScrollText, Terminal, Settings, RefreshCw, ShieldCheck, History } from '@lucide/vue'
 import AccessLogTable from './AccessLogTable.vue'
 import { t } from '../i18n'
@@ -55,6 +55,7 @@ const tabs = computed(() => [
   { id: 'changes', name: t('配置变更'), icon: History },
   { id: 'settings', name: t('日志配置'), icon: Settings },
 ])
+const uniqueDomains = computed(() => [...new Set(hosts.value.map((h) => h.domain))])
 const domain=ref(''),queryText=ref(''),status=ref('all'),from=ref(''),to=ref('')
 let request:AbortController|null=null
 let sequence = 0
@@ -150,19 +151,37 @@ function reasonLabel(entry: AuditEntry) {
 }
 
 let timer: ReturnType<typeof setInterval> | undefined
+let active = true
+function stopTimer() {
+  if (timer) {
+    clearInterval(timer)
+    timer = undefined
+  }
+}
 function restartTimer() {
-  if (timer) clearInterval(timer)
+  stopTimer()
+  if (!active) return
   timer = setInterval(() => {
-    if (props.autoRefresh&&(!pauseHidden.value||!document.hidden)) void load()
+    if (active && props.autoRefresh && (!pauseHidden.value || !document.hidden)) void load()
   }, Math.max(1, refreshInterval.value) * 1000)
 }
 watch(refreshInterval, restartTimer)
 onMounted(() => {
-  document.addEventListener('visibilitychange',visibility)
+  document.addEventListener('visibilitychange', visibility)
   void load()
   restartTimer()
 })
-onBeforeUnmount(()=>{++sequence;request?.abort();clearInterval(timer);document.removeEventListener('visibilitychange',visibility)})
+onActivated(() => {
+  active = true
+  void load()
+  restartTimer()
+})
+onDeactivated(() => {
+  active = false
+  stopTimer()
+  request?.abort()
+})
+onBeforeUnmount(()=>{active=false;++sequence;request?.abort();stopTimer();document.removeEventListener('visibilitychange',visibility)})
 </script>
 
 <template>
@@ -185,7 +204,7 @@ onBeforeUnmount(()=>{++sequence;request?.abort();clearInterval(timer);document.r
         <component :is="item.icon" :size="16" />{{ item.name }}
       </button>
     </nav>
-    <template v-if="tab!=='settings'"><details class="op-disclosure"><summary>{{t('筛选日志')}}</summary><form class="op-toolbar" @submit.prevent="load(true)"><label v-if="tab==='access'">{{t('站点')}}<select v-model="domain"><option value="">{{t('全部站点')}}</option><option v-for="host in hosts" :key="host.id" :value="host.domain">{{host.domain}}</option></select></label><label>{{t('关键词')}}<input v-model="queryText" maxlength="200"/></label><label>{{t('开始时间')}}<input v-model="from" type="datetime-local"/></label><label>{{t('结束时间')}}<input v-model="to" type="datetime-local"/></label><label v-if="tab==='access'">{{t('状态码')}}<select v-model="status"><option value="all">{{t('全部')}}</option><option value="errors">{{t('错误请求')}}</option><option value="blocked">{{t('403 / 429 拦截响应')}}</option><option v-for="code in ['2xx','3xx','4xx','5xx']" :key="code">{{code}}</option></select></label><button class="primary">{{t('应用筛选')}}</button></form><p class="auth-hint">{{tab==='audit'?t('在保留的登录审计中筛选，最多返回 200 条。'):tab==='changes'?t('在保留的配置变更审计中筛选，最多返回 200 条。'):t('在当前日志文件尾部最多 2 MiB 内筛选，返回最近 200 条匹配记录；不包含已轮转的归档。')}}</p></details></template>
+    <template v-if="tab!=='settings'"><details class="op-disclosure"><summary>{{t('筛选日志')}}</summary><form class="op-toolbar" @submit.prevent="load(true)"><label v-if="tab==='access'">{{t('站点')}}<select v-model="domain"><option value="">{{t('全部站点')}}</option><option v-for="d in uniqueDomains" :key="d" :value="d">{{d}}</option></select></label><label>{{t('关键词')}}<input v-model="queryText" maxlength="200"/></label><label>{{t('开始时间')}}<input v-model="from" type="datetime-local"/></label><label>{{t('结束时间')}}<input v-model="to" type="datetime-local"/></label><label v-if="tab==='access'">{{t('状态码')}}<select v-model="status"><option value="all">{{t('全部')}}</option><option value="errors">{{t('错误请求')}}</option><option value="blocked">{{t('403 / 429 拦截响应')}}</option><option v-for="code in ['2xx','3xx','4xx','5xx']" :key="code">{{code}}</option></select></label><button class="primary">{{t('应用筛选')}}</button></form><p class="auth-hint">{{tab==='audit'?t('在保留的登录审计中筛选，最多返回 200 条。'):tab==='changes'?t('在保留的配置变更审计中筛选，最多返回 200 条。'):t('在当前日志文件尾部最多 2 MiB 内筛选，返回最近 200 条匹配记录；不包含已轮转的归档。')}}</p></details></template>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="message" class="probe-ok" role="status">{{ message }}</p>
 

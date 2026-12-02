@@ -53,6 +53,10 @@ func (a *App) watchPanelConfirmation() {
 		case <-a.ctx.Done():
 			return
 		case <-ticker.C:
+			p := a.pendingPanelConfirmation(a.ctx)
+			if p == nil || time.Now().Unix() < p.Deadline {
+				continue
+			}
 			a.configMu.Lock()
 			restored, e := a.restoreExpiredPanelPort(a.ctx)
 			a.configMu.Unlock()

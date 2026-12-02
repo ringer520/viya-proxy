@@ -169,19 +169,84 @@ func fetchLatestRelease(ctxTimeout time.Duration) (*releaseInfo, error) {
 	if updateCacheRelease != nil && time.Since(updateCacheAt) < updateCacheTTL {
 		return updateCacheRelease, nil
 	}
-	client := &http.Client{Timeout: ctxTimeout}
-	req, err := http.NewRequest("GET", fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", updateRepoOwner, updateRepoName), nil)
+	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", updateRepoOwner, updateRepoName)
+	rel, err := fetchLatestReleaseWithFallback(apiURL, latestReleasePageCandidates(), ctxTimeout)
+	if err != nil {
+		return nil, err
+	}
+	updateCacheRelease = rel
+	updateCacheAt = time.Now()
+	return rel, nil
+}
+
+func latestReleasePageCandidates() []string {
+	direct := fmt.Sprintf("https://github.com/%s/%s/releases/latest", updateRepoOwner, updateRepoName)
+	var candidates []string
+	if proxy := strings.TrimSpace(os.Getenv("GH_PROXY")); proxy != "" {
+		if !strings.HasSuffix(proxy, "/") {
+			proxy += "/"
+		}
+		candidates = append(candidates, proxy+direct)
+	}
+	candidates = append(candidates,
+		"https://ghfast.top/"+direct,
+		"https://ghproxy.net/"+direct,
+		"https://gh-proxy.com/"+direct,
+		direct,
+	)
+	var out []string
+	seen := make(map[string]bool)
+	for _, c := range candidates {
+		if !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func extractReleaseTagFromLocation(loc string) string {
+	const marker = "/releases/tag/"
+	idx := strings.Index(loc, marker)
+	if idx < 0 {
+		return ""
+	}
+	rest := loc[idx+len(marker):]
+	if cut := strings.IndexAny(rest, "?#/"); cut >= 0 {
+		rest = rest[:cut]
+	}
+	rest = strings.TrimSpace(rest)
+	if len(rest) < 2 || len(rest) > 64 {
+		return ""
+	}
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_') {
+			return ""
+		}
+	}
+	return rest
+}
+
+func fetchLatestReleaseAPI(ctx context.Context, apiURL string) (*releaseInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", updateRepoName)
+	client := &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			ResponseHeaderTimeout: 5 * time.Second,
+		},
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New("无法连接 GitHub，请检查服务器网络")
+		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("GitHub 返回状态 %d", resp.StatusCode)
 	}
 	var rel releaseInfo
@@ -191,9 +256,114 @@ func fetchLatestRelease(ctxTimeout time.Duration) (*releaseInfo, error) {
 	if rel.Tag == "" {
 		return nil, errors.New("GitHub 未返回版本信息")
 	}
-	updateCacheRelease = &rel
-	updateCacheAt = time.Now()
 	return &rel, nil
+}
+
+var errReleaseTagFound = errors.New("release tag found")
+
+func fetchLatestReleaseTagFromPage(ctx context.Context, pageURL string) (string, error) {
+	var foundTag string
+	client := &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			ResponseHeaderTimeout: 4 * time.Second,
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if tag := extractReleaseTagFromLocation(req.URL.String()); tag != "" {
+				foundTag = tag
+				return errReleaseTagFound
+			}
+			if len(via) >= 5 {
+				return errors.New("too many redirects")
+			}
+			return nil
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", updateRepoName)
+	resp, err := client.Do(req)
+	if foundTag != "" {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return foundTag, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.Request != nil && resp.Request.URL != nil {
+		if tag := extractReleaseTagFromLocation(resp.Request.URL.String()); tag != "" {
+			return tag, nil
+		}
+	}
+	if resp.StatusCode == http.StatusOK {
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if readErr == nil {
+			needle := fmt.Sprintf("/%s/%s/releases/tag/", updateRepoOwner, updateRepoName)
+			if idx := strings.Index(string(body), needle); idx >= 0 {
+				tail := string(body[idx:])
+				if end := strings.IndexAny(tail, "\"'<> \t\r\n"); end > 0 {
+					tail = tail[:end]
+				}
+				if tag := extractReleaseTagFromLocation(tail); tag != "" {
+					return tag, nil
+				}
+			}
+		}
+	}
+	return "", fmt.Errorf("status %d without release tag", resp.StatusCode)
+}
+
+func fetchLatestReleaseWithFallback(apiURL string, pageCandidates []string, ctxTimeout time.Duration) (*releaseInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), ctxTimeout)
+	defer cancel()
+
+	// Try the official GitHub API first so release notes are populated when reachable.
+	apiCtx, apiCancel := context.WithTimeout(ctx, min(ctxTimeout, 4*time.Second))
+	rel, apiErr := fetchLatestReleaseAPI(apiCtx, apiURL)
+	apiCancel()
+	if apiErr == nil {
+		return rel, nil
+	}
+
+	// Fallback: race mirror candidates against /releases/latest redirect/page so
+	// hosts without direct api.github.com access or hitting rate limits can still check updates.
+	if len(pageCandidates) == 0 {
+		return nil, errors.New("无法连接 GitHub，请检查服务器网络")
+	}
+	fbCtx, fbCancel := context.WithCancel(ctx)
+	defer fbCancel()
+
+	type tagResult struct {
+		tag string
+		err error
+	}
+	ch := make(chan tagResult, len(pageCandidates))
+	for _, candidate := range pageCandidates {
+		go func(u string) {
+			tag, err := fetchLatestReleaseTagFromPage(fbCtx, u)
+			ch <- tagResult{tag: tag, err: err}
+		}(candidate)
+	}
+	for i := 0; i < len(pageCandidates); i++ {
+		select {
+		case res := <-ch:
+			if res.err == nil && res.tag != "" {
+				fbCancel()
+				return &releaseInfo{
+					Tag:     res.tag,
+					HTMLURL: fmt.Sprintf("https://github.com/%s/%s/releases/tag/%s", updateRepoOwner, updateRepoName, res.tag),
+				}, nil
+			}
+		case <-ctx.Done():
+			return nil, errors.New("无法连接 GitHub，请检查服务器网络")
+		}
+	}
+	return nil, errors.New("无法连接 GitHub，请检查服务器网络")
 }
 
 // versionNewer reports whether candidate (e.g. "v0.2.0") is strictly newer

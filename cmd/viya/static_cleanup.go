@@ -40,7 +40,7 @@ func (a *App) cleanupDeletedSites(ctx context.Context) error {
 		return err
 	}
 	for _, root := range pending {
-		rows, err = a.db.QueryContext(ctx, `SELECT domain,root_path FROM proxy_hosts WHERE type IN ('static','files')`)
+		rows, err = a.db.QueryContext(ctx, `SELECT domain,root_path FROM proxy_hosts WHERE type='static'`)
 		if err != nil {
 			return err
 		}

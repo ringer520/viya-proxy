@@ -43,8 +43,15 @@ func (c *captureResponse) WriteHeader(status int) {
 	}
 }
 
+func invalidateTrafficCache() {
+	trafficCache.Range(func(key, _ any) bool {
+		trafficCache.Delete(key)
+		return true
+	})
+}
+
 func cachedTraffic(w http.ResponseWriter, r *http.Request, name string, produce func(http.ResponseWriter)) {
-	key := name + "|" + r.URL.RawQuery
+	key := name + "|" + r.URL.Query().Encode()
 	if value, ok := trafficCache.Load(key); ok {
 		entry := value.(trafficCacheEntry)
 		if time.Since(entry.at) < trafficCacheTTL {

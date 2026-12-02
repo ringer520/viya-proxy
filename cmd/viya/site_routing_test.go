@@ -96,64 +96,6 @@ func TestMaintenancePageEscapesOperatorMessage(t *testing.T) {
 	}
 }
 
-// ---- file services (shared folder over HTTP and/or WebDAV) ----
-
-func filesHost() *Host {
-	return &Host{Domain: "share.example.com", Type: "files", TLSMode: "auto"}
-}
-
-func TestValidateHostFilesNeedsOneEntryPoint(t *testing.T) {
-	h := filesHost()
-	if err := validateHost(h); err == nil {
-		t.Fatal("a file service with neither listing nor WebDAV should be rejected")
-	}
-	h.Browse = true
-	if err := validateHost(h); err != nil {
-		t.Fatalf("browse-only file service should pass: %v", err)
-	}
-	h.Browse = false
-	h.WebDAV = true
-	if err := validateHost(h); err != nil {
-		t.Fatalf("WebDAV-only file service should pass: %v", err)
-	}
-}
-
-func TestValidateHostFilesWriteNeedsWebDAV(t *testing.T) {
-	h := filesHost()
-	h.Browse = true
-	h.WebDAVWrite = true
-	if err := validateHost(h); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if h.WebDAVWrite {
-		t.Fatal("write access must be dropped when WebDAV is off")
-	}
-}
-
-func TestValidateHostFilesClearsProxyFields(t *testing.T) {
-	h := filesHost()
-	h.Browse = true
-	h.Upstream = "http://127.0.0.1:9000"
-	h.RedirectTarget = "https://elsewhere.example.com"
-	h.SpaFallback = true
-	if err := validateHost(h); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if h.Upstream != "" || h.RedirectTarget != "" || h.SpaFallback {
-		t.Fatalf("file service must not keep proxy/redirect/SPA fields: %+v", h)
-	}
-}
-
-func TestValidateHostStaticDropsWebDAV(t *testing.T) {
-	h := &Host{Domain: "site.example.com", Type: "static", TLSMode: "auto", WebDAV: true, WebDAVWrite: true}
-	if err := validateHost(h); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if h.WebDAV || h.WebDAVWrite {
-		t.Fatal("static sites do not expose WebDAV")
-	}
-}
-
 func TestValidateHostUpstreamSkipTLSVerify(t *testing.T) {
 	h := proxyHost()
 	h.Upstream = "https://192.168.1.100:8006"

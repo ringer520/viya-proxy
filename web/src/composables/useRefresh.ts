@@ -48,7 +48,6 @@ const refreshLabels: Record<string, string> = { '/api/v1/proxy-hosts': 'Web ÊúçÂ
 const sectionScopes: Record<string, Scope[]> = {
   overview: ["core", "sites", "layer4", "ddns", "certs", "dns", "bans", "traffic", "security"],
   "proxy-sites": ["core", "sites", "dns", "certs", "bans", "traffic", "security"],
-  "file-services": ["core", "sites"],
   layer4: ["core", "layer4", "traffic"],
   ddns: ["core", "ddns", "dns"],
   certificates: ["core", "certs", "dns"],

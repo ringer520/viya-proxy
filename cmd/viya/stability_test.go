@@ -19,7 +19,6 @@ func TestApplyFailureRestoresPreviousRuntime(t *testing.T) {
 		t.Skip("uses POSIX fake validator; exercised by Linux CI")
 	}
 	a := stabilityApp(t)
-	a.httpListen = ":18080"
 	a.adminListen = "127.0.0.1:2019"
 	if err := a.initListenerSites(); err != nil {
 		t.Fatal(err)
@@ -221,32 +220,20 @@ func TestStorageUsageCategoriesAndCleanupConfirmation(t *testing.T) {
 	}
 }
 func TestLegacyArchiveAdapterKeepsUnknownTablesForRejection(t *testing.T) {
-	tables := activeArchiveTables([]tableDump{{Name: "monitors"}, {Name: "proxy_hosts"}, {Name: "unknown"}, {Name: "monitor_samples"}})
+	tables := activeArchiveTables([]tableDump{
+		{Name: "monitors"},
+		{Name: "proxy_hosts", Columns: []string{"id", "type", "domain"}, Rows: [][]configCell{
+			{{Type: "integer", Value: "1"}, {Type: "text", Value: "proxy"}, {Type: "text", Value: "app.test"}},
+			{{Type: "integer", Value: "2"}, {Type: "text", Value: "files"}, {Type: "text", Value: "files.test"}},
+		}},
+		{Name: "unknown"},
+		{Name: "monitor_samples"},
+	})
 	if len(tables) != 2 || tables[0].Name != "proxy_hosts" || tables[1].Name != "unknown" {
 		t.Fatalf("invalid compatibility filtering: %+v", tables)
 	}
-}
-
-func TestValidateRestoredBindingsAcceptsFilesSite(t *testing.T) {
-	a := stabilityApp(t)
-	if err := a.initListenerSites(); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.initCertificateRequests(); err != nil {
-		t.Fatal(err)
-	}
-	shareDir := filepath.Join(a.dataDir, "sites", "files.test")
-	if err := os.MkdirAll(shareDir, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.db.Exec(
-		`INSERT INTO proxy_hosts(name,domain,listener_id,upstream,enabled,version,tls_mode,type,root_path,basic_auth_user,basic_auth_hash,browse,webdav,webdav_write) VALUES('files','files.test','http-main','',1,1,'none','files',?,'u','hash',1,1,1)`,
-		shareDir,
-	); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.validateRestoredBindings(context.Background()); err != nil {
-		t.Fatalf("validateRestoredBindings failed on valid files site: %v", err)
+	if len(tables[0].Rows) != 1 || tables[0].Rows[0][2].Value != "app.test" {
+		t.Fatalf("retired files host not stripped from legacy archive: %+v", tables[0].Rows)
 	}
 }
 

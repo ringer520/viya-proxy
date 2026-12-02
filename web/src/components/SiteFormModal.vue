@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AlertTriangle, FolderOpen, FolderUp, ChevronDown, Globe2, ShieldCheck, SlidersHorizontal } from "@lucide/vue";
+import { AlertTriangle, FolderUp, ChevronDown, Globe2, ShieldCheck, SlidersHorizontal } from "@lucide/vue";
 import { t } from "../i18n";
 import {
   advancedOpen,
@@ -9,7 +9,6 @@ import {
   domainParent,
   domainPrefix,
   editingID,
-  fileServiceType,
   form,
   openSiteFilesForForm,
   partialSave,
@@ -83,13 +82,9 @@ watch(
   },
 );
 
-// File services have their own page; the type picker is replaced by a locked chip.
-const isFileService = computed(() => form.value.type === "files");
 const modalEyebrow = computed(() => {
   const isNew = editingID.value === null;
   switch (form.value.type) {
-    case "files":
-      return isNew ? t("新建文件服务") : t("修改文件服务");
     case "static":
       return isNew ? t("新建静态站点") : t("修改静态站点");
     case "redirect":
@@ -101,8 +96,6 @@ const modalEyebrow = computed(() => {
 const modalHeading = computed(() => {
   const isNew = editingID.value === null;
   switch (form.value.type) {
-    case "files":
-      return isNew ? t("添加文件服务") : t("编辑文件服务");
     case "static":
       return isNew ? t("添加静态站点") : t("编辑静态站点");
     case "redirect":
@@ -113,8 +106,6 @@ const modalHeading = computed(() => {
 });
 const routeSectionTitle = computed(() => {
   switch (form.value.type) {
-    case "files":
-      return t("共享目录与访问方式");
     case "static":
       return t("网站文件与目录");
     case "redirect":
@@ -134,14 +125,44 @@ watch(
     }
   },
 );
+function hasUpstreamTuning() {
+  return !!(
+    form.value.upstream_host?.trim() ||
+    form.value.upstream_tls_server_name?.trim() ||
+    form.value.upstream_skip_tls_verify ||
+    form.value.dial_timeout?.trim() ||
+    form.value.response_header_timeout?.trim() ||
+    form.value.streaming
+  );
+}
+watch(
+  () => [...providers.value],
+  (next, prev) => {
+    if (!show.value || form.value.tls_mode !== "dns-01" || !prev) return;
+    const prevIds = new Set(prev.map((p) => p.id));
+    const added = next.find((p) => !prevIds.has(p.id));
+    if (added) form.value.dns_provider_id = String(added.id);
+  },
+);
+watch(
+  () => [...certificates.value],
+  (next, prev) => {
+    if (!show.value || form.value.tls_mode !== "custom" || !prev) return;
+    const prevIds = new Set(prev.map((c) => c.id));
+    const added = next.find((c) => !prevIds.has(c.id));
+    if (added) form.value.custom_certificate_id = String(added.id);
+  },
+);
 watch(
   show,
   (open) => {
     if (open) {
       syncPathMode();
+      upstreamOpen.value = hasUpstreamTuning();
     } else {
       error.value = "";
       iconPickerOpen.value = false;
+      upstreamOpen.value = false;
     }
   },
   { immediate: true },
@@ -184,13 +205,9 @@ onBeforeUnmount(() => {
       </div>
       <p class="form-intro">
         {{
-          isFileService
-            ? t(
-                "填写名称与域名，再选择要共享的目录和访问方式；IP 规则、限速与安全响应头位于“访问控制与安全”。",
-              )
-            : t(
-                "填写名称、域名与类型，再按需配置上游和证书；IP 规则、限速与安全响应头位于“访问控制与安全”。",
-              )
+          t(
+            "填写名称、域名与类型，再按需配置上游和证书；IP 规则、限速与安全响应头位于“访问控制与安全”。",
+          )
         }}
       </p>
       <h3 class="form-section-title">{{ t("基本信息") }}</h3>
@@ -298,19 +315,7 @@ onBeforeUnmount(() => {
           t("填写完整域名，不包含 http:// 或路径。")
         }}</small></label
       >
-      <div v-if="isFileService" class="site-type-setting">
-        <span class="field-label">{{ t("站点类型") }}</span>
-        <div class="site-type-locked" :style="{ '--tcolor': fileServiceType.color }">
-          <span class="site-type-icon"><FolderOpen :size="17" /></span>
-          <span class="site-type-text">
-            <strong>{{ t("文件服务") }}</strong>
-            <small>{{ t("共享目录 · WebDAV") }}</small>
-          </span>
-          <span class="site-type-locked-note">{{ t("文件内容在「文件与共享」管理") }}</span>
-        </div>
-        <small class="site-type-hint">{{ siteTypeHint }}</small>
-      </div>
-      <div v-else class="site-type-setting">
+      <div class="site-type-setting">
         <span class="field-label">{{ t("站点类型") }}</span>
         <div
           class="site-type-picker"
@@ -455,69 +460,6 @@ onBeforeUnmount(() => {
             )
           }}</small></label
         >
-      </template>
-      <template v-else-if="form.type === 'files'">
-        <button
-          v-if="editingID !== null"
-          type="button"
-          class="static-manage"
-          @click="openSiteFilesForForm()"
-        >
-            <span class="static-manage-icon"><FolderUp :size="20" /></span>
-            <span class="static-manage-text"><strong>{{ t("管理共享目录文件") }}</strong><small>{{ t("上传、删除共享目录里的文件") }}</small></span>
-            <span class="static-manage-cta">{{ t("打开") }} →</span>
-        </button>
-        <p v-else class="inline-help">{{ t("保存后可在「文件与共享」的卡片里上传共享目录的文件。") }}</p>
-        <label
-          >{{ t("共享目录")
-          }}<input
-            v-model="form.root_path"
-            :placeholder="t('留空自动使用托管目录')"
-            autocapitalize="none"
-            spellcheck="false"
-          /><small>{{
-            t(
-              "留空自动使用数据目录下的 sites/域名；也可填写服务器上已有的绝对路径。网页浏览与 WebDAV 共用这一个目录。",
-            )
-          }}</small></label
-        >
-        <div class="files-toggles">
-          <label
-            class="drawer-check-line"
-            :title="t('浏览器访问时显示文件列表，可点开下载')"
-            ><input v-model="form.browse" type="checkbox" /><span>{{
-              t("网页目录浏览")
-            }}</span></label
-          >
-          <label
-            class="drawer-check-line"
-            :title="t('文件客户端可通过同一地址连接并挂载该目录')"
-            ><input v-model="form.webdav" type="checkbox" /><span>{{
-              t("WebDAV")
-            }}</span></label
-          >
-        </div>
-        <p class="inline-help">
-          {{
-            t(
-              "两者共用同一个目录、同一个域名和同一套访问认证；未开启 Basic Auth 时任何知道地址的人都能访问。",
-            )
-          }}
-        </p>
-        <label
-          v-if="form.webdav"
-          class="drawer-check-line files-write-toggle"
-          ><input v-model="form.webdav_write" type="checkbox" /><span>{{
-            t("允许 WebDAV 写入")
-          }}</span></label
-        >
-        <p v-if="form.webdav_write" class="files-write-warning">
-          <AlertTriangle :size="14" />{{
-            t(
-              "已允许写入：WebDAV 客户端可以上传、修改和删除该目录下的任何文件，请务必同时配置访问认证。",
-            )
-          }}
-        </p>
       </template>
       <template v-else>
         <label

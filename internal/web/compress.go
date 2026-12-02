@@ -67,19 +67,27 @@ func gzipBytes(src []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// acceptsEncoding 解析 Accept-Encoding，正确处理 gzip;q=0 这类显式拒绝。
+// acceptsEncoding 解析 Accept-Encoding，严格按编码令牌匹配，并处理 gzip;q=0 这类显式拒绝。
 // Brotli is preferred where the build produced a .br variant; gzip remains the
 // fallback for clients (and proxies) that do not advertise it.
 func acceptsEncoding(header, encoding string) bool {
+	target := strings.ToLower(strings.TrimSpace(encoding))
+	if target == "" {
+		return false
+	}
 	for _, part := range strings.Split(header, ",") {
-		part = strings.TrimSpace(part)
-		if !strings.HasPrefix(part, encoding) {
+		segments := strings.Split(part, ";")
+		token := strings.ToLower(strings.TrimSpace(segments[0]))
+		if token != target {
 			continue
 		}
-		if i := strings.Index(part, "q="); i >= 0 {
-			q, err := strconv.ParseFloat(strings.TrimSpace(part[i+2:]), 64)
-			if err == nil && q <= 0 {
-				return false
+		for _, param := range segments[1:] {
+			param = strings.TrimSpace(param)
+			if strings.HasPrefix(strings.ToLower(param), "q=") {
+				q, err := strconv.ParseFloat(strings.TrimSpace(param[2:]), 64)
+				if err == nil && q <= 0 {
+					return false
+				}
 			}
 		}
 		return true
@@ -89,6 +97,19 @@ func acceptsEncoding(header, encoding string) bool {
 
 func acceptsGzip(header string) bool   { return acceptsEncoding(header, "gzip") }
 func acceptsBrotli(header string) bool { return acceptsEncoding(header, "br") }
+
+// setVaryHeader marks compressible representations with Vary: Accept-Encoding
+// before 304 validation so shared caches keep identity and encoded responses distinct.
+func setVaryHeader(w http.ResponseWriter, root fs.FS, name string) {
+	if _, ok := compressibleTypes[strings.ToLower(path.Ext(name))]; !ok {
+		return
+	}
+	info, err := fs.Stat(root, name)
+	if err != nil || info.IsDir() || info.Size() < gzipMinSize {
+		return
+	}
+	w.Header().Add("Vary", "Accept-Encoding")
+}
 
 // setCacheControl 为带内容哈希的构建产物设置长缓存，
 // 其余无哈希的资源（index.html、theme-init.js、图标、主题图）每次回源校验。
@@ -127,8 +148,6 @@ func serveCompressed(w http.ResponseWriter, r *http.Request, root fs.FS, cache *
 		}
 		encoding = "gzip"
 	}
-
-	w.Header().Add("Vary", "Accept-Encoding")
 
 	var body []byte
 	if encoding == "br" {

@@ -11,9 +11,35 @@ func activeArchiveTables(tables []tableDump) []tableDump {
 		// still contain it, so silently drop it instead of rejecting the import.
 		// site_access_events is the retired per-request log; statistics live in
 		// traffic_hours and site_error_hours now.
-		if table.Name != "monitors" && table.Name != "monitor_samples" && table.Name != "config_revisions" && table.Name != "site_access_events" {
-			active = append(active, table)
+		if table.Name == "monitors" || table.Name == "monitor_samples" || table.Name == "config_revisions" || table.Name == "site_access_events" {
+			continue
 		}
+		if table.Name == "proxy_hosts" {
+			table = stripRetiredFileHosts(table)
+		}
+		active = append(active, table)
 	}
 	return active
+}
+
+func stripRetiredFileHosts(table tableDump) tableDump {
+	typeCol := -1
+	for i, col := range table.Columns {
+		if col == "type" {
+			typeCol = i
+			break
+		}
+	}
+	if typeCol < 0 {
+		return table
+	}
+	kept := make([][]configCell, 0, len(table.Rows))
+	for _, row := range table.Rows {
+		if typeCol < len(row) && row[typeCol].Value == "files" {
+			continue
+		}
+		kept = append(kept, row)
+	}
+	table.Rows = kept
+	return table
 }

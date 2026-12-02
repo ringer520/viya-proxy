@@ -41,11 +41,8 @@ export const refreshInterval = ref(
 export const autoRefresh = ref(localStorage.getItem("viya-auto-refresh") !== "false");
 export const pauseHidden = ref(localStorage.getItem("viya-pause-hidden") !== "false");
 export const trafficCharts = ref(localStorage.getItem("viya-traffic-charts") !== "false");
-export const landingPage = ref(localStorage.getItem("viya-landing-page") || "overview");
-// Files & Shares is opt-in for now: hidden from the sidebar unless the operator
-// turns it on in panel settings. The storage key is kept for backwards
-// compatibility with existing installations.
-export const showFileServices = ref(localStorage.getItem("viya-show-file-services") === "true");
+const rawLanding = localStorage.getItem("viya-landing-page") || "overview";
+export const landingPage = ref(rawLanding === "file-services" ? "overview" : rawLanding);
 export const documentHidden = ref(document.hidden);
 export const themeMedia = window.matchMedia("(prefers-color-scheme: dark)");
 export const panelAccessURL = window.location.origin;
@@ -79,7 +76,6 @@ export function applyPanelSettings() {
     "viya-pause-hidden": String(pauseHidden.value),
     "viya-traffic-charts": String(trafficCharts.value),
     "viya-landing-page": landingPage.value,
-    "viya-show-file-services": String(showFileServices.value),
   };
   for (const [key, value] of Object.entries(values))
     localStorage.setItem(key, value);

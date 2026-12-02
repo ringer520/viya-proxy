@@ -2,8 +2,8 @@
 import { apiFetch as fetch } from "../api";
 import AnimatedMetric from '../AnimatedMetric.vue'
 
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import { t } from '../i18n'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { t, tr } from '../i18n'
 import { Cpu, MemoryStick, HardDrive, RefreshCw, Activity } from '@lucide/vue'
 
 const props = defineProps<{ autoRefresh: boolean; compact?: boolean; intervalSeconds?: number }>()
@@ -129,11 +129,19 @@ async function load() {
   }
 }
 let timer: ReturnType<typeof setInterval> | undefined
-onMounted(() => {
-  void load()
+function restartTimer() {
+  if (timer) clearInterval(timer)
   timer = setInterval(() => {
     if (props.autoRefresh) void load()
   }, Math.max(5, props.intervalSeconds ?? 5) * 1000)
+}
+watch(() => props.intervalSeconds, restartTimer)
+watch(() => props.autoRefresh, (enabled) => {
+  if (enabled) void load()
+})
+onMounted(() => {
+  void load()
+  restartTimer()
 })
 onBeforeUnmount(() => clearInterval(timer))
 </script>
@@ -203,7 +211,7 @@ onBeforeUnmount(() => clearInterval(timer))
     </div>
 
     <footer v-if="!compact" class="telemetry-foot">
-      <span class="system-pulse" />{{ t('真实服务器数据') }} · {{ t('每 5 秒刷新') }}<span v-if="!autoRefresh"> · {{ t('自动刷新已暂停') }}</span>
+      <span class="system-pulse" />{{ t('真实服务器数据') }} · {{ tr`每 ${props.intervalSeconds ?? 5} 秒刷新` }}<span v-if="!autoRefresh"> · {{ t('自动刷新已暂停') }}</span>
       <time v-if="data">{{ new Date(data.sampled_at * 1000).toLocaleTimeString() }}</time>
       <span v-if="data?.errors.length" class="error">{{ data.errors.join(' · ') }}</span>
     </footer>

@@ -252,7 +252,7 @@ main {
 /* DDNS addresses, errors and actions have separate space. */
 .ddns-record-row {
   display: grid;
-  grid-template-columns: 38px minmax(180px, 1fr) auto auto 36px 36px;
+  grid-template-columns: 38px minmax(180px, 1fr) auto auto 36px 36px 36px;
   align-items: center;
 }
 .ddns-record-row > .host-icon {
@@ -267,12 +267,16 @@ main {
   grid-column: 4;
   grid-row: 1;
 }
-.ddns-record-row > .ddns-edit-button {
+.ddns-record-row > .ddns-runs-button {
   grid-column: 5;
   grid-row: 1;
 }
-.ddns-record-row > .ddns-delete-button {
+.ddns-record-row > .ddns-edit-button {
   grid-column: 6;
+  grid-row: 1;
+}
+.ddns-record-row > .ddns-delete-button {
+  grid-column: 7;
   grid-row: 1;
 }
 .ddns-record-row > .ddns-feedback {
@@ -344,10 +348,10 @@ main {
   bottom: -24px;
   background: var(--surface);
   border-top: 1px solid var(--line);
-  padding: 14px 0 12px;
-  margin-top: 22px;
+  padding: 14px 24px;
+  margin: 22px -24px -24px;
   gap: 10px;
-  z-index: 1;
+  z-index: 2;
 }
 .modal-top {
   gap: 16px;
@@ -440,7 +444,7 @@ html[data-theme="dark"] .ddns-record-row .ddns-error {
     flex-wrap: wrap;
   }
   .ddns-record-row {
-    grid-template-columns: 36px minmax(160px, 1fr) auto 36px 36px;
+    grid-template-columns: 36px minmax(160px, 1fr) auto 36px 36px 36px;
   }
   .ddns-record-row > .switch-with-label {
     grid-column: 2;
@@ -452,11 +456,15 @@ html[data-theme="dark"] .ddns-record-row .ddns-error {
     grid-column: 3;
     grid-row: 1;
   }
-  .ddns-record-row > .ddns-edit-button {
+  .ddns-record-row > .ddns-runs-button {
     grid-column: 4;
+    grid-row: 1;
+  }
+  .ddns-record-row > .ddns-edit-button {
+    grid-column: 5;
   }
   .ddns-record-row > .ddns-delete-button {
-    grid-column: 5;
+    grid-column: 6;
   }
   .ddns-record-row > .ddns-feedback {
     grid-row: 3;
@@ -536,7 +544,7 @@ html[data-theme="dark"] .ddns-record-row .ddns-error {
     font-size: 13px;
   }
   .ddns-record-row {
-    grid-template-columns: 34px minmax(0, 1fr) 38px 38px;
+    grid-template-columns: 34px minmax(0, 1fr) 38px 38px 38px;
   }
   .ddns-record-row > .host-main {
     min-width: 0;
@@ -554,12 +562,16 @@ html[data-theme="dark"] .ddns-record-row .ddns-error {
     grid-row: 3;
     justify-self: start;
   }
-  .ddns-record-row > .ddns-edit-button {
+  .ddns-record-row > .ddns-runs-button {
     grid-column: 3;
     grid-row: 3;
   }
-  .ddns-record-row > .ddns-delete-button {
+  .ddns-record-row > .ddns-edit-button {
     grid-column: 4;
+    grid-row: 3;
+  }
+  .ddns-record-row > .ddns-delete-button {
+    grid-column: 5;
     grid-row: 3;
   }
   .ddns-record-row > .ddns-feedback {

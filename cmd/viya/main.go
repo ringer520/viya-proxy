@@ -65,12 +65,9 @@ type Host struct {
 	// Static sites: fall back to index.html for client-side routing, and let
 	// visitors browse the directory listing. File-service sites use Browse as
 	// their web directory listing switch.
-	SpaFallback bool `json:"spa_fallback"`
-	Browse      bool `json:"browse"`
-	// File-service sites: expose the same share over WebDAV, optionally writable.
-	WebDAV           bool            `json:"webdav"`
-	WebDAVWrite      bool            `json:"webdav_write"`
-	RedirectTarget   string          `json:"redirect_target,omitempty"`
+	SpaFallback    bool            `json:"spa_fallback"`
+	Browse         bool            `json:"browse"`
+	RedirectTarget string          `json:"redirect_target,omitempty"`
 	RedirectStatus   int             `json:"redirect_status,omitempty"`
 	RedirectKeepPath bool            `json:"redirect_keep_path"`
 	SecurityHeaders  SecurityHeaders `json:"security_headers"`
@@ -118,7 +115,6 @@ type App struct {
 	db             *sql.DB
 	adminURL       string
 	adminListen    string
-	httpListen     string
 	panelListen    string
 	caddyBin       string
 	mu             sync.Mutex
@@ -154,6 +150,24 @@ type App struct {
 	panelDomainsCache map[string]bool
 	panelDomainsAt    time.Time
 	autoBanApplyAt    atomic.Int64
+	nextBanExpiry     atomic.Int64
+	trafficStatMu     sync.Mutex
+	trafficFileStat   map[string]trafficStatEntry
+	certLeafMu        sync.Mutex
+	certLeafCache     map[string]certLeafEntry
+}
+
+type trafficStatEntry struct {
+	size     int64
+	mtime    int64
+	complete bool
+}
+
+type certLeafEntry struct {
+	size     int64
+	mtime    int64
+	dnsNames []string
+	notAfter time.Time
 }
 
 var domainRE = regexp.MustCompile(`(?i)^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -236,12 +250,7 @@ func main() {
 		slog.Error("invalid Caddy Admin API address", "error", err)
 		os.Exit(1)
 	}
-	httpListen := env("VIYA_HTTP_LISTEN", ":8080")
-	if err := validateListenAddress(httpListen); err != nil {
-		slog.Error("invalid Caddy HTTP listener", "error", err)
-		os.Exit(1)
-	}
-	app := &App{db: db, adminURL: adminURL, adminListen: adminListen, httpListen: httpListen, caddyBin: env("VIYA_CADDY_BIN", filepath.Join("bin", "caddy")), secureCookies: secureCookies, trustedProxies: trustedProxies, ctx: runCtx, masterKey: masterKey, dataDir: dataDir, failCounts: make(map[string][]time.Time), certProgress: make(map[string]certificateProgress), applyKick: make(chan struct{}, 1), ddnsRunning: make(map[int64]bool)}
+	app := &App{db: db, adminURL: adminURL, adminListen: adminListen, caddyBin: env("VIYA_CADDY_BIN", filepath.Join("bin", "caddy")), secureCookies: secureCookies, trustedProxies: trustedProxies, ctx: runCtx, masterKey: masterKey, dataDir: dataDir, failCounts: make(map[string][]time.Time), certProgress: make(map[string]certificateProgress), applyKick: make(chan struct{}, 1), ddnsRunning: make(map[int64]bool)}
 	app.configureProgramLogging()
 	app.loadApplicationJournal()
 	if err := app.initListenerSites(); err != nil {

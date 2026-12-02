@@ -182,21 +182,3 @@ func caddyAdminListen(raw string) (string, error) {
 	}
 	return net.JoinHostPort(host, port), nil
 }
-
-func validateListenAddress(address string) error {
-	host, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return errors.New("监听地址必须是 IP 加端口，例如 :8080")
-	}
-	if host != "" {
-		ip := net.ParseIP(host)
-		if ip == nil {
-			return errors.New("监听主机必须是 IP 地址或留空")
-		}
-	}
-	portNumber, err := strconv.Atoi(port)
-	if err != nil || portNumber < 1 || portNumber > 65535 {
-		return errors.New("监听端口无效")
-	}
-	return nil
-}

@@ -515,6 +515,7 @@ export async function removeDDNS(record: DDNSRecord) {
 // ---- DNS providers ----
 export const showProvider = ref(false);
 export const editingProviderID = ref<number | null>(null);
+export const originalProviderType = ref("");
 export const providerError = ref("");
 export const providerForm = ref({
   name: "",
@@ -533,6 +534,7 @@ export const providerFields: Record<string, string[]> = {
 export function openProvider() {
   if (!guardWrite()) return;
   editingProviderID.value = null;
+  originalProviderType.value = "";
   providerForm.value = {
     name: "",
     provider_type: "cloudflare",
@@ -545,6 +547,7 @@ export function openProvider() {
 export function editProvider(provider: Provider) {
   if (!guardWrite()) return;
   editingProviderID.value = provider.id;
+  originalProviderType.value = provider.provider_type;
   providerForm.value = {
     name: provider.name,
     provider_type: provider.provider_type,
@@ -558,17 +561,27 @@ export async function saveProvider() {
   saving.value = true;
   providerError.value = "";
   try {
-    const url =
-      editingProviderID.value === null
+    const id = editingProviderID.value;
+    const fields = providerFields[providerForm.value.provider_type] || [];
+    const hasAnyCredential = fields.some((f) => Boolean(providerForm.value.credentials[f]?.trim()));
+    const renameOnly =
+      id !== null &&
+      !hasAnyCredential &&
+      providerForm.value.provider_type === originalProviderType.value;
+    const url = renameOnly
+      ? `/api/v1/dns-providers/${id}/name`
+      : id === null
         ? "/api/v1/dns-providers"
-        : `/api/v1/dns-providers/${editingProviderID.value}`;
+        : `/api/v1/dns-providers/${id}`;
     const r = await fetch(url, {
-      method: editingProviderID.value === null ? "POST" : "PUT",
+      method: renameOnly ? "PATCH" : id === null ? "POST" : "PUT",
       headers: {
         "Content-Type": "application/json",
         "X-CSRF-Token": csrfToken.value,
       },
-      body: JSON.stringify(providerForm.value),
+      body: JSON.stringify(
+        renameOnly ? { name: providerForm.value.name } : providerForm.value,
+      ),
     });
     const data = await r.json();
     if (!r.ok) {
@@ -654,5 +667,7 @@ export const visibleProviders = computed(() =>
   ),
 );
 export const visibleBans = computed(() =>
-  ipBans.value,
+  ipBans.value.filter((ban) =>
+    matchesSearch(ban.domain, ban.ip, ban.reason, ban.source),
+  ),
 );

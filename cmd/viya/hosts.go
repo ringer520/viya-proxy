@@ -304,7 +304,13 @@ func (a *App) deleteHost(w http.ResponseWriter, r *http.Request) {
 			rootPath = managedStaticSiteRoot(a, domain)
 		}
 		rootPath = filepath.Clean(strings.TrimSpace(rootPath))
-		rows, queryErr := tx.QueryContext(r.Context(), `SELECT domain,root_path FROM proxy_hosts WHERE type IN ('static','files') AND id<>?`, id)
+		if !a.underManagedRoot(rootPath) {
+			// External static directories are unmanaged; delete only the host record.
+			deleteSiteFiles = false
+		}
+	}
+	if deleteSiteFiles {
+		rows, queryErr := tx.QueryContext(r.Context(), `SELECT domain,root_path FROM proxy_hosts WHERE type='static' AND id<>?`, id)
 		if queryErr != nil {
 			fail(w, 500, errors.New("无法检查共享静态站点文件"))
 			return
@@ -422,7 +428,7 @@ func managedStaticSiteRoot(a *App, domain string) string {
 // Roots inside the managed tree are created on demand; external roots must
 // already exist because the service cannot write outside its data directory.
 func (a *App) prepareSiteStorage(h *Host) error {
-	if h.Type != "static" && h.Type != "files" {
+	if h.Type != "static" {
 		return nil
 	}
 	root := strings.TrimSpace(h.RootPath)

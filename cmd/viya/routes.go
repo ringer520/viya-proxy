@@ -57,10 +57,7 @@ func (a *App) registerRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/proxy-hosts/{id}/files/mkdir", a.requireAuthUnlocked(http.HandlerFunc(a.mkdirSiteFile)))
 	mux.Handle("DELETE /api/v1/proxy-hosts/{id}/files", a.requireAuthUnlocked(http.HandlerFunc(a.deleteSiteFile)))
 	// Read-only inventory of static sites and file shares for the hub page.
-	mux.Handle("GET /api/v1/file-shares", a.requireAuth(http.HandlerFunc(a.listFileShares)))
-	// WebDAV share configuration (single files-type host).
-	mux.Handle("GET /api/v1/webdav-settings", a.requireAuth(http.HandlerFunc(a.getWebDAVSettings)))
-	mux.Handle("PUT /api/v1/webdav-settings", a.requireAuth(http.HandlerFunc(a.saveWebDAVSettings)))
+	// Static-site file management routes are registered above.
 	mux.Handle("GET /api/v1/logs/stream", a.requireAuth(http.HandlerFunc(a.streamLogs)))
 	mux.Handle("GET /api/v1/ip-bans", a.requireAuth(http.HandlerFunc(a.listIPBans)))
 	mux.Handle("POST /api/v1/ip-bans", a.requireAuth(http.HandlerFunc(a.saveIPBan)))

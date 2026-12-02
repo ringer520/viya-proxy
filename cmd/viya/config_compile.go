@@ -232,10 +232,6 @@ func (a *App) compileConfig(ctx context.Context) ([]byte, error) {
 				},
 			})
 		} else {
-			// Snapshot the middleware chain built so far. Site types that need
-			// more than one terminal route (file services) reuse it so auth,
-			// headers and rate limits apply to every entry point equally.
-			securityChain := append([]any{}, handlers...)
 			switch host.Type {
 			case "static":
 				// The configured root is stored in request variables for file_server.
@@ -247,54 +243,6 @@ func (a *App) compileConfig(ctx context.Context) ([]byte, error) {
 				fileServer := map[string]any{"handler": "file_server", "root": host.RootPath}
 				if host.Browse {
 					// Empty object = default directory listing template.
-					fileServer["browse"] = map[string]any{}
-				}
-				handlers = append(handlers, fileServer)
-			case "files":
-				// One shared directory, up to two entry points. WebDAV verbs are
-				// matched on the method so they never reach file_server, and the
-				// browser keeps a normal directory listing.
-				pathMatch := []string(nil)
-				if host.Path != "" {
-					pathMatch = []string{host.Path, host.Path + "/*"}
-				}
-				writeMethods := []string{"PUT", "DELETE", "MKCOL", "COPY", "MOVE", "PROPPATCH", "LOCK", "UNLOCK"}
-				if host.WebDAV {
-					readMethods := []string{"PROPFIND", "OPTIONS"}
-					davMethods := readMethods
-					if host.WebDAVWrite {
-						davMethods = append(append([]string{}, readMethods...), writeMethods...)
-					} else {
-						// Reject write verbs explicitly; a bare 405 from file_server
-						// would not tell the client that write access is disabled.
-						blockMatcher := map[string]any{"host": []string{host.Domain}, "method": writeMethods}
-						if pathMatch != nil {
-							blockMatcher["path"] = pathMatch
-						}
-						hostRoutes = append(hostRoutes, map[string]any{
-							"match": []any{blockMatcher},
-							"handle": append(append([]any{}, securityChain...), map[string]any{
-								"handler":     "static_response",
-								"status_code": 405,
-								"body":        "WebDAV write access is disabled for this share.",
-								"headers":     map[string][]string{"Content-Type": {"text/plain; charset=utf-8"}, "Allow": {"PROPFIND, OPTIONS, GET, HEAD"}},
-							}),
-						})
-					}
-					davMatcher := map[string]any{"host": []string{host.Domain}, "method": davMethods}
-					if pathMatch != nil {
-						davMatcher["path"] = pathMatch
-					}
-					hostRoutes = append(hostRoutes, map[string]any{
-						"match": []any{davMatcher},
-						"handle": append(append([]any{}, securityChain...), map[string]any{
-							"handler": "webdav",
-							"root":    host.RootPath,
-						}),
-					})
-				}
-				fileServer := map[string]any{"handler": "file_server", "root": host.RootPath}
-				if host.Browse {
 					fileServer["browse"] = map[string]any{}
 				}
 				handlers = append(handlers, fileServer)
@@ -431,6 +379,7 @@ func (a *App) compileConfig(ctx context.Context) ([]byte, error) {
 				redirects = append(redirects, map[string]any{"match": []any{map[string]any{"host": []string{host.Domain}}}, "handle": []any{map[string]any{"handler": "static_response", "status_code": 308, "headers": map[string][]string{"Location": {"https://" + address + "{http.request.uri}"}}}}})
 			}
 			serverRoutes = append(serverRoutes, redirects...)
+			server["protocols"] = []string{"h1"}
 			server["automatic_https"] = map[string]any{"disable": true}
 		}
 		// Unmatched and disabled sites must not look like a healthy empty response.

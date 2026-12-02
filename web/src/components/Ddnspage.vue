@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Network, Pencil, RefreshCw, Trash2, Search } from "@lucide/vue";
+import { History, Network, Pencil, RefreshCw, Trash2, Search, X } from "@lucide/vue";
+import { apiFetch as fetch } from "../api";
 import { t } from "../i18n";
 import type { DDNSRecord } from "../types";
 import { clearListFilters, hasListFilter, listSearch, readOnly, statusFilter } from "../composables/useState";
@@ -12,6 +13,39 @@ async function toggleSearch() {
   searchOpen.value = !searchOpen.value;
   if (searchOpen.value) { await nextTick(); searchInput.value?.focus(); }
   else listSearch.value = "";
+}
+
+type DDNSRunItem = {
+  id: number;
+  observed_ip: string;
+  status: string;
+  error?: string;
+  created_at: string;
+};
+const runsRecord = ref<DDNSRecord | null>(null);
+const runsList = ref<DDNSRunItem[]>([]);
+const runsLoading = ref(false);
+const runsError = ref("");
+async function openRuns(record: DDNSRecord) {
+  runsRecord.value = record;
+  runsList.value = [];
+  runsError.value = "";
+  runsLoading.value = true;
+  try {
+    const r = await fetch(`/api/v1/ddns-records/${record.id}/runs`);
+    const data = await r.json();
+    if (!r.ok) throw Error(t(data.error) || t("无法读取 DDNS 历史"));
+    runsList.value = Array.isArray(data) ? data : [];
+  } catch (e) {
+    runsError.value = e instanceof Error ? t(e.message) : t("无法读取 DDNS 历史");
+  } finally {
+    runsLoading.value = false;
+  }
+}
+function formatRunTime(raw: string) {
+  if (!raw) return "—";
+  const parsed = new Date(raw.includes("T") ? raw : raw.replace(" ", "T") + "Z");
+  return Number.isNaN(parsed.getTime()) ? raw : parsed.toLocaleString();
 }
 
 const STAGE_TEXT: Record<string, string> = {
@@ -139,6 +173,14 @@ function resultText(record: DDNSRecord) {
                 ddnsRunning[record.id] ? t("更新中…") : t("手动更新")
               }}</button
             ><button
+              class="icon-btn ddns-runs-button"
+              type="button"
+              :aria-label="t('执行记录')"
+              :title="t('执行记录')"
+              @click="openRuns(record)"
+            >
+              <History :size="15" /></button
+            ><button
               class="icon-btn ddns-edit-button"
               :disabled="readOnly"
               :aria-label="t('编辑')"
@@ -167,4 +209,29 @@ function resultText(record: DDNSRecord) {
           ><span>{{ t("添加 DDNS 后，公网地址变化会自动更新 DNS 记录。") }}</span>
         </div>
       </section>
+      <div v-if="runsRecord" class="overlay" v-dialog>
+        <section class="modal ddns-runs-modal">
+          <div class="modal-top">
+            <div>
+              <span class="eyebrow">{{ t("动态 DNS") }}</span>
+              <h2>{{ t("执行记录") }} · {{ recordHost(runsRecord) }}</h2>
+            </div>
+            <button type="button" class="icon-btn" :aria-label="t('关闭')" @click="runsRecord = null"><X :size="18" /></button>
+          </div>
+          <p v-if="runsLoading" class="auth-hint">{{ t("加载中…") }}</p>
+          <p v-else-if="runsError" class="error" role="alert">{{ runsError }}</p>
+          <div v-else-if="runsList.length" class="program-log-list">
+            <article v-for="run in runsList" :key="run.id" class="program-log-row">
+              <time>{{ formatRunTime(run.created_at) }}</time>
+              <b class="audit-result" :class="run.status === 'failed' ? 'failure' : 'success'">{{ t(RESULT_TEXT[run.status] || run.status) }}</b>
+              <span><code>{{ run.observed_ip || "—" }}</code></span>
+              <p v-if="run.error">{{ run.error }}</p>
+            </article>
+          </div>
+          <p v-else class="empty-state">{{ t("暂无执行记录") }}</p>
+          <div class="modal-actions">
+            <button type="button" class="secondary" @click="runsRecord = null">{{ t("关闭") }}</button>
+          </div>
+        </section>
+      </div>
 </template>

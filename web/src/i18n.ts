@@ -5,7 +5,7 @@ export type Language = 'zh-CN' | 'en'
 const saved=localStorage.getItem('viya-language')
 export const language:Language=saved==='en'||(!saved&&!navigator.language.toLowerCase().startsWith('zh'))?'en':'zh-CN'
 document.documentElement.lang=language
-export function setLanguage(next:Language){if(next===language)return;localStorage.setItem('viya-language',next);window.location.reload()}
+export function setLanguage(next:Language){if(next===language)return;localStorage.setItem('viya-language',next);if(document.getElementById('panel-settings-dialog'))sessionStorage.setItem('viya-reopen-settings','1');window.location.reload()}
 // Await the catalogue at module evaluation: callers build navigation labels and
 // tab names at module scope, so t() must have the strings before they run.
 // The import is a separate chunk; Chinese sessions never fetch it.

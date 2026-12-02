@@ -8,32 +8,32 @@ import { t, tr } from "./i18n";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { Component } from "vue";
 import PageLoading from "./components/PageLoading.vue";
-import PanelSettingsDrawer from "./components/PanelSettingsDrawer.vue";
+const PanelSettingsDrawer = defineAsyncComponent(() => import("./components/PanelSettingsDrawer.vue"));
 import AnimeBackdrop from "./components/AnimeBackdrop.vue";
 import ThemeEmblem from "./components/ThemeEmblem.vue";
 import { animeThemes } from "./animeThemes";
 const SiteFilesDrawer = defineAsyncComponent(() => import("./components/SiteFilesDrawer.vue"));
 import LanguagePicker from "./components/LanguagePicker.vue";
-import ListenerEditorModal from "./components/ListenerEditorModal.vue";
-import BanModal from "./components/BanModal.vue";
-import ManagedCertModal from "./components/ManagedCertModal.vue";
-import SiteLogModal from "./components/SiteLogModal.vue";
-import SecurityDefaultsDialog from "./components/SecurityDefaultsDialog.vue";
+const ListenerEditorModal = defineAsyncComponent(() => import("./components/ListenerEditorModal.vue"));
+const BanModal = defineAsyncComponent(() => import("./components/BanModal.vue"));
+const ManagedCertModal = defineAsyncComponent(() => import("./components/ManagedCertModal.vue"));
+const SiteLogModal = defineAsyncComponent(() => import("./components/SiteLogModal.vue"));
+const SecurityDefaultsDialog = defineAsyncComponent(() => import("./components/SecurityDefaultsDialog.vue"));
 import DeleteConfirmDialog from "./components/DeleteConfirmDialog.vue";
 import ConfigApplyBar from "./components/ConfigApplyBar.vue";
-import SiteDetailsDrawer from "./components/SiteDetailsDrawer.vue";
+const SiteDetailsDrawer = defineAsyncComponent(() => import("./components/SiteDetailsDrawer.vue"));
 const SiteFormModal = defineAsyncComponent(() => import("./components/SiteFormModal.vue"));
-import ProviderModal from "./components/ProviderModal.vue";
-import L4Modal from "./components/L4Modal.vue";
-import DDNSModal from "./components/DDNSModal.vue";
-import CertUploadModal from "./components/CertUploadModal.vue";
+const ProviderModal = defineAsyncComponent(() => import("./components/ProviderModal.vue"));
+const L4Modal = defineAsyncComponent(() => import("./components/L4Modal.vue"));
+const DDNSModal = defineAsyncComponent(() => import("./components/DDNSModal.vue"));
+const CertUploadModal = defineAsyncComponent(() => import("./components/CertUploadModal.vue"));
+import { copyText } from "./clipboard";
 // 页面级组件按需加载：首屏只下载当前页面，其余页面在切换时才加载对应 chunk。
 // delay 让极快的加载不闪占位图；timeout 防止慢网络下一直空白。
 const asyncPage = (loader: () => Promise<{ default: Component }>) =>
   defineAsyncComponent({ loader, loadingComponent: PageLoading, delay: 150, timeout: 20000 });
 const OverviewDashboard = asyncPage(() => import("./components/OverviewDashboard.vue"));
 const ProxySitesPage = asyncPage(() => import("./components/ProxySitesPage.vue"));
-const FileHub = asyncPage(() => import("./components/FileHub.vue"));
 const DnsProvidersPage = asyncPage(() => import("./components/DnsProvidersPage.vue"));
 const CertificatesPage = asyncPage(() => import("./components/CertificatesPage.vue"));
 const Layer4Page = asyncPage(() => import("./components/Layer4Page.vue"));
@@ -53,12 +53,13 @@ import {
   ScrollText,
   Ban,
   Cable,
-  FolderOpen,
+  Eye,
+  EyeOff,
   LogOut,
   Settings,
 } from "@lucide/vue";
 
-import { authenticated, csrfToken, authChecked, setupRequired, panelUsername, panelRole, readOnly, error, saving, applyRetryVisible, online, refreshing, resolveDelete, listSearch, statusFilter, hosts, providers, l4Rules, ddnsRecords, certificates, certExpiring, ipBans, upstreamHealth, networkInterfaces } from "./composables/useState";
+import { authenticated, csrfToken, authChecked, setupRequired, panelUsername, panelRole, readOnly, error, saving, applyRetryVisible, online, refreshing, resolveDelete, listSearch, statusFilter, hosts, providers, l4Rules, ddnsRecords, certificates, certExpiring, ipBans, upstreamHealth, networkInterfaces, toastMessage, toastTone, showToast } from "./composables/useState";
 import { loadSection, resetLoadedScopes } from "./composables/useRefresh";
 import { retryApply } from "./composables/useApply";
 import { resetTrafficState, refreshTraffic } from "./composables/useTraffic";
@@ -92,7 +93,6 @@ import {
 } from "./composables/useNetwork";
 import { closeSiteDetails } from "./composables/useSiteWorkspace";
 import { resetSecurityState } from "./composables/useSecurity";
-import { resetFileSharesState } from "./composables/useFileShares";
 import {
   autoRefresh,
   compactMode,
@@ -100,7 +100,6 @@ import {
   documentHidden,
   landingPage,
   pauseHidden,
-  showFileServices,
   refreshInterval,
   themeChoice,
   themeMedia,
@@ -120,7 +119,6 @@ function resetPanelPreferences() {
   pauseHidden.value = true;
   trafficCharts.value = true;
   landingPage.value = "overview";
-  showFileServices.value = false;
   panelSettingsError.value = "";
   panelSettingsMessage.value = t("浏览器偏好已恢复默认。");
 }
@@ -179,10 +177,10 @@ function settingsShortcut(event: KeyboardEvent) {
 }
 async function copyPanelAddress() {
   panelSettingsError.value = "";
-  try {
-    await navigator.clipboard.writeText(panelAccessURL);
+  if (await copyText(panelAccessURL)) {
     panelSettingsMessage.value = t("面板地址已复制。");
-  } catch {
+    showToast(t("面板地址已复制。"));
+  } else {
     panelSettingsError.value = t("浏览器未允许复制，可手动选择上方地址。");
   }
 }
@@ -323,6 +321,12 @@ const authNotice = ref(sessionStorage.getItem("viya-restored-message") || "");
 sessionStorage.removeItem("viya-restored-message");
 const authBusy = ref(false);
 const authError = ref("");
+const showAuthPassword = ref(false);
+const showSetupConfirm = ref(false);
+const capsLockOn = ref(false);
+function checkCapsLock(event: KeyboardEvent) {
+  capsLockOn.value = !!event.getModifierState?.("CapsLock");
+}
 
 async function initializeAuth() {
   try {
@@ -373,6 +377,10 @@ async function refreshSession(meResponse?: Promise<Response | null>) {
   // syncActiveSection already starts loadSection for the active page; the
   // previous second call was swallowed by the de-duplication guard.
   syncActiveSection();
+  if (sessionStorage.getItem("viya-reopen-settings") === "1") {
+    sessionStorage.removeItem("viya-reopen-settings");
+    void openPanelSettings();
+  }
 }
 async function authenticate() {
   authBusy.value = true;
@@ -417,7 +425,6 @@ function clearSessionState() {
   resetTrafficState();
   resetCertificatesState();
   resetSecurityState();
-  resetFileSharesState();
   authForm.value.password = "";
   authForm.value.confirm = "";
   hosts.value = [];
@@ -460,7 +467,6 @@ const activeSection = ref("overview");
 const workspacePages: Record<string, Component> = {
   overview: OverviewDashboard,
   "proxy-sites": ProxySitesPage,
-  "file-services": FileHub,
   "dns-providers": DnsProvidersPage,
   certificates: CertificatesPage,
   layer4: Layer4Page,
@@ -469,10 +475,8 @@ const workspacePages: Record<string, Component> = {
   "access-logs": LogWorkspace,
   "ip-bans": IpBansPage,
 };
-const workspaceComponent = computed<Component>(() =>
-  activeSection.value === "file-services" && !showFileServices.value
-    ? OverviewDashboard
-    : (workspacePages[activeSection.value] ?? OverviewDashboard),
+const workspaceComponent = computed<Component>(
+  () => workspacePages[activeSection.value] ?? OverviewDashboard,
 );
 const workspaceProps = computed(() =>
   activeSection.value === "access-logs"
@@ -514,15 +518,6 @@ const navigationItems = [
     icon: Cable,
     action: t("添加转发"),
     run: () => openL4(),
-  },
-  {
-    // Internal id stays "file-services" so saved landing pages and #bookmarks
-    // keep resolving after the server file manager was replaced by the hub.
-    id: "file-services",
-    group: t("网络服务"),
-    label: t("文件与共享"),
-    description: t("查看站点文件与 WebDAV 共享目录、认证状态和连接地址。"),
-    icon: FolderOpen,
   },
   {
     id: "ddns",
@@ -575,12 +570,7 @@ const navigationItems = [
     icon: History,
   },
 ];
-// Files & Shares stays hidden until the operator enables it in panel settings.
-const visibleNavigationItems = computed(() =>
-  showFileServices.value
-    ? navigationItems
-    : navigationItems.filter((item) => item.id !== "file-services"),
-);
+const visibleNavigationItems = computed(() => navigationItems);
 const groupedNavigation = computed(() =>
   navigationGroups.map((group) => ({
     group,
@@ -605,10 +595,6 @@ const pageInstructions: Record<string, string[]> = {
     t("先选择 HTTP / HTTPS 监听，再添加域名；已有主域名可直接添加子域名；访问路径留空表示匹配整个域名。"),
     t("静态站点文件上传后立即对外生效、无需重启；开启目录浏览可公开文件列表。"),
     t("点击日志图标查看访问记录；克隆可复用配置；删除前会再次确认。"),
-  ],
-  "file-services": [
-    t("卡片集中展示静态站点与共享目录：目录位置、访问认证、读写权限与 WebDAV 地址一目了然。"),
-    t("点“管理文件”上传与编辑站点内容；右上角“新建共享”创建支持 HTTPS 与访问认证的 WebDAV 共享。"),
   ],
   layer4: [
     t("填写当前主机监听地址、端口和上游 host:port；选择 TCP、UDP 或两者。"),
@@ -710,22 +696,9 @@ watch(
     pauseHidden,
     trafficCharts,
     landingPage,
-    showFileServices,
   ],
   () => {
     applyPanelSettings();
-    // Hiding Files & Shares must also leave its page.
-    if (!showFileServices.value && activeSection.value === "file-services") {
-      if (landingPage.value === "file-services") landingPage.value = "overview";
-      activeSection.value = visibleNavigationItems.value.some(
-        (item) => item.id === landingPage.value,
-      )
-        ? landingPage.value
-        : "overview";
-      history.replaceState(null, "", `#${activeSection.value}`);
-      document.title = `${currentPage.value.label} · Viya`;
-      if (authenticated.value) void loadSection(activeSection.value);
-    }
     if (trafficTimer) restartTrafficTimer();
     synchronizeAutoRefresh();
   },
@@ -810,27 +783,65 @@ onBeforeUnmount(() => {
           maxlength="64"
           required /></label
       ><label
-        >{{ t("密码")
-        }}<input
-          v-model="authForm.password"
-          :autocomplete="setupRequired ? 'new-password' : 'current-password'"
-          type="password"
-          minlength="8"
-          required /></label
+        >{{ t("密码") }}
+        <div class="credential-input-wrap">
+          <input
+            v-model="authForm.password"
+            :autocomplete="setupRequired ? 'new-password' : 'current-password'"
+            :type="showAuthPassword ? 'text' : 'password'"
+            minlength="8"
+            required
+            @keydown="checkCapsLock"
+            @keyup="checkCapsLock"
+            @blur="capsLockOn = false"
+          />
+          <button
+            type="button"
+            class="icon-btn credential-toggle"
+            :aria-label="showAuthPassword ? t('隐藏密码') : t('显示密码')"
+            :title="showAuthPassword ? t('隐藏密码') : t('显示密码')"
+            @click="showAuthPassword = !showAuthPassword"
+          >
+            <EyeOff v-if="showAuthPassword" :size="15" />
+            <Eye v-else :size="15" />
+          </button>
+        </div>
+      </label
       ><label v-if="setupRequired"
-        >{{ t("确认密码")
-        }}<input
-          v-model="authForm.confirm"
-          type="password"
-          autocomplete="new-password"
-          minlength="8"
-          required
-      /></label>
+        >{{ t("确认密码") }}
+        <div class="credential-input-wrap">
+          <input
+            v-model="authForm.confirm"
+            :type="showSetupConfirm ? 'text' : 'password'"
+            autocomplete="new-password"
+            minlength="8"
+            required
+            @keydown="checkCapsLock"
+            @keyup="checkCapsLock"
+            @blur="capsLockOn = false"
+          />
+          <button
+            type="button"
+            class="icon-btn credential-toggle"
+            :aria-label="showSetupConfirm ? t('隐藏密码') : t('显示密码')"
+            :title="showSetupConfirm ? t('隐藏密码') : t('显示密码')"
+            @click="showSetupConfirm = !showSetupConfirm"
+          >
+            <EyeOff v-if="showSetupConfirm" :size="15" />
+            <Eye v-else :size="15" />
+          </button>
+        </div>
+      </label>
+      <p v-if="capsLockOn" class="auth-hint">{{ t("已开启大写锁定 (Caps Lock)") }}</p>
+      <p v-if="setupRequired && authForm.confirm && authForm.password !== authForm.confirm" class="error">{{ t("两次输入的密码不一致") }}</p>
       <p v-if="authNotice" class="auth-notice" role="status">
         {{ authNotice }}
       </p>
       <p v-if="authError" class="error">{{ authError }}</p>
-      <button class="primary auth-submit" :disabled="authBusy">
+      <button
+        class="primary auth-submit"
+        :disabled="authBusy || (setupRequired && !!authForm.confirm && authForm.password !== authForm.confirm)"
+      >
         {{
           authBusy
             ? t("请稍候…")
@@ -914,7 +925,6 @@ onBeforeUnmount(() => {
       v-model:pause-hidden="pauseHidden"
       v-model:charts="trafficCharts"
       v-model:landing="landingPage"
-      v-model:show-file-services="showFileServices"
       v-model:port="panelListenPort"
       v-model:password="passwordForm"
       :saved-port="storedPanelPort"
@@ -1036,7 +1046,7 @@ onBeforeUnmount(() => {
           {{ saving ? t("正在应用…") : t("重新应用到 Caddy") }}
         </button>
       </div>
-      <Transition name="workspace">
+      <Transition name="workspace" mode="out-in">
       <div :key="activeSection" class="workspace-view">
         <KeepAlive>
           <component :is="workspaceComponent" v-bind="workspaceProps" />
@@ -1060,4 +1070,9 @@ onBeforeUnmount(() => {
     <DDNSModal />
     <CertUploadModal />
   </div>
+  <Transition name="toast">
+    <div v-if="toastMessage" class="viya-toast" :class="toastTone" role="status" aria-live="polite">
+      {{ toastMessage }}
+    </div>
+  </Transition>
 </template>

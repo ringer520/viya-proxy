@@ -544,6 +544,9 @@ db.close()
 if result != "ok":
     raise SystemExit("Legacy Viya database migration failed integrity_check: " + str(result))
 PY
+  # The verified copy is now self-contained, and the original legacy directory
+  # remains untouched for rollback until readiness succeeds.
+  rm -f -- /var/lib/viya/crpm.db /var/lib/viya/crpm.db-wal /var/lib/viya/crpm.db-shm
 fi
 if [ -s /var/lib/viya/crpm.db ] && [ -s /var/lib/viya/viya.db ]; then
   echo "Database migration produced both database files; refusing to remove the legacy copy." >&2

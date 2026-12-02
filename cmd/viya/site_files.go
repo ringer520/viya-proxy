@@ -52,7 +52,6 @@ type siteFileEntry struct {
 
 // loadStaticSite returns the site's id and cleaned root directory. It refuses
 // other site types so the file API cannot be pointed at a proxy upstream.
-// File services serve a directory too, so they share this path.
 func (a *App) loadStaticSite(r *http.Request) (int64, string, error) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -62,8 +61,8 @@ func (a *App) loadStaticSite(r *http.Request) (int64, string, error) {
 	if err := a.db.QueryRowContext(r.Context(), `SELECT type,root_path FROM proxy_hosts WHERE id=?`, id).Scan(&siteType, &root); err != nil {
 		return 0, "", errors.New("站点不存在")
 	}
-	if siteType != "static" && siteType != "files" {
-		return 0, "", errors.New("只有静态站点与文件服务站点可以管理文件")
+	if siteType != "static" {
+		return 0, "", errors.New("只有静态站点可以管理文件")
 	}
 	root = strings.TrimSpace(root)
 	if err := validateStaticRoot(root); err != nil {
@@ -213,13 +212,15 @@ func (a *App) listSiteFiles(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		item := siteFileEntry{Name: entry.Name(), IsDir: entry.IsDir()}
+		if fileInfo, statErr := entry.Info(); statErr == nil {
+			item.Modified = fileInfo.ModTime().UTC().Format("2006-01-02T15:04:05Z")
+			if !entry.IsDir() {
+				item.Size = fileInfo.Size()
+			}
+		}
 		if entry.IsDir() {
 			item.Path = strings.TrimSuffix(strings.TrimPrefix(dir+string(os.PathSeparator)+entry.Name(), root+string(os.PathSeparator)), string(os.PathSeparator))
 		} else {
-			if fileInfo, statErr := entry.Info(); statErr == nil {
-				item.Size = fileInfo.Size()
-				item.Modified = fileInfo.ModTime().UTC().Format("2006-01-02T15:04:05Z")
-			}
 			item.Path, _ = filepath.Rel(root, filepath.Join(dir, entry.Name()))
 		}
 		item.Path = filepath.ToSlash(item.Path)
@@ -250,7 +251,7 @@ func (a *App) siteFileStats(w http.ResponseWriter, r *http.Request) {
 // per-site endpoint turned a page with many static sites into an N+1 burst of
 // directory walks, all of them waiting on the same disk.
 func (a *App) batchSiteFileStats(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.QueryContext(r.Context(), `SELECT id,root_path FROM proxy_hosts WHERE type IN ('static','files')`)
+	rows, err := a.db.QueryContext(r.Context(), `SELECT id,root_path FROM proxy_hosts WHERE type='static'`)
 	if err != nil {
 		fail(w, 500, errors.New("无法读取站点列表"))
 		return

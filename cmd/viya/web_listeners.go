@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -222,6 +223,52 @@ func (a *App) saveWebListeners(w http.ResponseWriter, r *http.Request) {
 	// Deleted listeners remove their owned sites only after the UI's explicit confirmation.
 	for _, v := range old {
 		if !keep[v.ID] {
+			rows, queryErr := tx.QueryContext(r.Context(), `SELECT id,type,domain,root_path FROM proxy_hosts WHERE listener_id=?`, v.ID)
+			if queryErr != nil {
+				fail(w, 500, queryErr)
+				return
+			}
+			type victimSite struct {
+				id       int64
+				siteType string
+				domain   string
+				rootPath string
+			}
+			var victims []victimSite
+			for rows.Next() {
+				var vs victimSite
+				if scanErr := rows.Scan(&vs.id, &vs.siteType, &vs.domain, &vs.rootPath); scanErr != nil {
+					_ = rows.Close()
+					fail(w, 500, scanErr)
+					return
+				}
+				victims = append(victims, vs)
+			}
+			if rowsErr := rows.Err(); rowsErr != nil {
+				_ = rows.Close()
+				fail(w, 500, rowsErr)
+				return
+			}
+			_ = rows.Close()
+			for _, vs := range victims {
+				if _, err = tx.ExecContext(r.Context(), `DELETE FROM panel_settings WHERE key=?`, "site_meta:"+strconv.FormatInt(vs.id, 10)); err != nil {
+					fail(w, 500, err)
+					return
+				}
+				if vs.siteType == "static" {
+					root := strings.TrimSpace(vs.rootPath)
+					if root == "" {
+						root = managedStaticSiteRoot(a, vs.domain)
+					}
+					root = filepath.Clean(root)
+					if a.underManagedRoot(root) && a.validateManagedStaticSiteRoot(root) == nil {
+						if _, err = tx.ExecContext(r.Context(), `INSERT OR IGNORE INTO pending_file_deletions(root_path) VALUES(?)`, root); err != nil {
+							fail(w, 500, err)
+							return
+						}
+					}
+				}
+			}
 			if _, err = tx.ExecContext(r.Context(), `DELETE FROM proxy_hosts WHERE listener_id=?`, v.ID); err != nil {
 				fail(w, 500, err)
 				return

@@ -174,6 +174,7 @@ func (a *App) restoreAccessRule(ctx context.Context) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	a.nextBanExpiry.Store(0)
 	operation, _ := ctx.Value(operationContextKey{}).(operationContext)
 	operation.Summary = "恢复面板访问限制"
 	if operation.Actor == "" {
@@ -209,9 +210,12 @@ func (a *App) watchAccessRules() {
 		case <-a.ctx.Done():
 			return
 		case <-ticker.C:
-			a.configMu.Lock()
 			pending := a.pendingAccessConfirmation(a.ctx)
-			if pending != nil && pending.Deadline <= time.Now().Unix() {
+			if pending == nil || pending.Deadline > time.Now().Unix() {
+				continue
+			}
+			a.configMu.Lock()
+			if pending = a.pendingAccessConfirmation(a.ctx); pending != nil && pending.Deadline <= time.Now().Unix() {
 				ctx, cancel := context.WithTimeout(a.ctx, 90*time.Second)
 				_ = a.restoreAccessRule(ctx)
 				cancel()

@@ -167,7 +167,6 @@ func (a *App) checkLayer4Conflict(r *http.Request, id int64, v Layer4Rule) error
 	}
 	reservedListens := []struct{ name, address string }{
 		{"Caddy Admin API", a.adminListen},
-		{"Caddy HTTP", a.httpListen},
 		{"Viya management API", apiListen},
 	}
 	var pendingPanelPort int

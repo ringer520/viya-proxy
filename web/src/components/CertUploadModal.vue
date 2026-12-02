@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref, watch } from "vue";
 import { t } from "../i18n";
 import {
   certError,
@@ -10,6 +11,16 @@ import {
 } from "../composables/useCertificates";
 import { saving } from "../composables/useState";
 
+const certInput = ref<HTMLInputElement | null>(null);
+const keyInput = ref<HTMLInputElement | null>(null);
+watch(showCert, (open) => {
+  if (!open) {
+    certFile.value = null;
+    keyFile.value = null;
+    if (certInput.value) certInput.value.value = "";
+    if (keyInput.value) keyInput.value.value = "";
+  }
+});
 </script>
 
 <template>
@@ -34,6 +45,7 @@ import { saving } from "../composables/useState";
       ><label
         >{{ t("证书链文件")
         }}<input
+          ref="certInput"
           type="file"
           accept=".pem,.crt,.cer"
           required
@@ -43,6 +55,7 @@ import { saving } from "../composables/useState";
       ><label
         >{{ t("私钥文件")
         }}<input
+          ref="keyInput"
           type="file"
           accept=".pem,.key"
           required
