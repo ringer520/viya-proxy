@@ -18,7 +18,7 @@ import { confirmationTitle, deleteConfirmOption, deletePrompt, resolveDelete } f
         <button
           type="button"
           class="icon-btn"
-          :aria-label="t('关闭删除确认')"
+          :aria-label="t('关闭确认窗口')"
           @click="resolveDelete(false)"
         >
           <X :size="17" />

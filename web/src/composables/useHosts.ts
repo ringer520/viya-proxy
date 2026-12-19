@@ -2,7 +2,7 @@ export * from "../utils/domain";
 export * from "./useListeners";
 import { canonicalDomain, isWithinDomain, registrableDomain } from "../utils/domain";
 import { loadWebListeners, selectedListener, siteExposureFilter, webListeners } from "./useListeners";
-import {registerRefreshTask} from "./useRefresh";
+import { refreshSignal, registerRefreshTask } from "./useRefresh";
 import { apiFetch as fetch } from "../api";
 // Web services: reverse proxy, static sites, URL redirects. Owns the site
 // form/dialog, the HTTP(S) listener editor, static-site file management, and
@@ -383,22 +383,27 @@ export function openSiteFiles(
   siteFilesHost.value = hosts.value.find((item) => item.id === host.id) || (host as Host);
 }
 export async function refreshSiteStat(id: number) {
+  const signal = refreshSignal();
   try {
     const r = await fetch(`/api/v1/proxy-hosts/${id}/files/stat`, {
       credentials: "same-origin",
+      signal,
     });
     if (!r.ok) return;
-    hostContentStats.value = { ...hostContentStats.value, [id]: await r.json() };
+    const data = await r.json();
+    if (!signal.aborted) hostContentStats.value = { ...hostContentStats.value, [id]: data };
   } catch {
     // A single site's stat failing must not disturb the rest of the dashboard.
   }
 }
 export async function refreshStaticSiteStats() {
   // One request for every static site instead of one directory walk per card.
+  const signal = refreshSignal();
   try {
-    const r = await fetch("/api/v1/proxy-hosts/files/stats", { credentials: "same-origin" });
+    const r = await fetch("/api/v1/proxy-hosts/files/stats", { credentials: "same-origin", signal });
     if (!r.ok) return;
-    hostContentStats.value = { ...hostContentStats.value, ...(await r.json()) };
+    const data = await r.json();
+    if (!signal.aborted) hostContentStats.value = { ...hostContentStats.value, ...data };
   } catch {
     // A single failed stat must not disturb the dashboard.
   }
@@ -771,4 +776,7 @@ export function resetHostsState() {
   webSearchOpen.value = false;
 }
 
-registerRefreshTask("hosts",async()=>{await loadWebListeners();void refreshStaticSiteStats()},"sites",true);
+registerRefreshTask("hosts", async () => {
+  void refreshStaticSiteStats();
+  return loadWebListeners();
+}, "sites");

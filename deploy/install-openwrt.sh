@@ -40,6 +40,7 @@ cleanup(){
  if [ "$CHANGED" -eq 1 ] && [ "$SUCCESS" -eq 0 ];then
   /etc/init.d/viya stop || true
   for file in viya caddy;do [ ! -f "$BACKUP/$file" ] || { cp "$BACKUP/$file" "/opt/viya/bin/$file.rollback"; chmod 755 "/opt/viya/bin/$file.rollback"; mv -f "/opt/viya/bin/$file.rollback" "/opt/viya/bin/$file"; };done
+  [ ! -f "$BACKUP/.caddy-engine-version" ] || cp -a "$BACKUP/.caddy-engine-version" /opt/viya/bin/.caddy-engine-version
   if [ -d "$BACKUP/data" ];then
    [ ! -d "$DATA_DIR" ] || mv "$DATA_DIR" "$BACKUP/failed-data"
    cp -a "$BACKUP/data" "$DATA_DIR"
@@ -57,7 +58,7 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 # One attempt. $3 picks the timeout policy: fast (small files), big (release
 # archive with the low-speed circuit breaker: abort once the transfer stays below
-# 30 KB/s for 20 seconds), slow (last resort, no speed guard).
+# 120 KB/s for 15 seconds), slow (last resort, no speed guard).
 download_once(){
  url=$1;dest=$2;mode=${3:-fast}
  if command -v curl >/dev/null 2>&1;then
@@ -94,7 +95,7 @@ download(){
 }
 PKG=viya-linux-$ARCH
 DOWNLOAD_FREE=$(df -Pk "$STAGE" | awk 'END{print $4}')
-[ "$DOWNLOAD_FREE" -ge 131072 ] || { echo 'At least 128 MiB free in /tmp is required for download and extraction.' >&2;exit 1; }
+[ "$DOWNLOAD_FREE" -ge 49152 ] || { echo 'At least 48 MiB free in /tmp is required for download and extraction.' >&2;exit 1; }
 echo "==> Downloading $PKG"
 download "$BASE/$PKG.tar.gz" "$STAGE/$PKG.tar.gz" big || { echo 'Release archive download failed on every mirror.' >&2;exit 1; }
 download "$BASE/sha256sums.txt" "$STAGE/sha256sums.txt" fast || { echo 'Checksum download failed on every mirror.' >&2;exit 1; }
@@ -104,7 +105,47 @@ ACTUAL=$(sha256sum "$STAGE/$PKG.tar.gz" | awk '{print $1}')
 [ "$EXPECTED" = "$ACTUAL" ] || { echo 'Checksum mismatch; installation cancelled.' >&2;exit 1; }
 tar -tzf "$STAGE/$PKG.tar.gz" | awk -v p="$PKG/" 'index($0,p)!=1||$0~/(^|\/)\.\.(\/|$)/{bad=1} END{exit bad}' || { echo 'Invalid archive paths.' >&2;exit 1; }
 tar -xzf "$STAGE/$PKG.tar.gz" -C "$STAGE"
-for file in "bin/viya-linux-$ARCH" "bin/caddy-linux-$ARCH" deploy/openwrt/viya;do [ -f "$STAGE/$PKG/$file" ] && [ ! -L "$STAGE/$PKG/$file" ] || { echo "Package file missing/invalid: $file" >&2;exit 1; };done
+rm -f "$STAGE/$PKG.tar.gz"
+for file in "bin/viya-linux-$ARCH" deploy/openwrt/viya;do [ -f "$STAGE/$PKG/$file" ] && [ ! -L "$STAGE/$PKG/$file" ] || { echo "Package file missing/invalid: $file" >&2;exit 1; };done
+
+CADDY_ENGINE_TAG="${CADDY_VERSION:-}"
+if [ -z "$CADDY_ENGINE_TAG" ] && [ -s "$STAGE/$PKG/CADDY_ENGINE_TAG" ];then
+ CADDY_ENGINE_TAG=$(tr -d ' \r\n' < "$STAGE/$PKG/CADDY_ENGINE_TAG")
+fi
+[ -n "$CADDY_ENGINE_TAG" ] || CADDY_ENGINE_TAG='caddy-v2.11.7-r1'
+HAVE_CADDY_PKG=0
+if [ -f "$STAGE/$PKG/bin/caddy-linux-$ARCH" ] && [ ! -L "$STAGE/$PKG/bin/caddy-linux-$ARCH" ];then
+ HAVE_CADDY_PKG=1
+else
+ INSTALLED_CADDY_TAG=$(tr -d ' \r\n' < /opt/viya/bin/.caddy-engine-version 2>/dev/null || true)
+ if [ -x /opt/viya/bin/caddy ] && { [ "${SKIP_CADDY_DOWNLOAD:-0}" = "1" ] || [ "$INSTALLED_CADDY_TAG" = "$CADDY_ENGINE_TAG" ]; };then
+  echo "==> Reusing installed Caddy engine (${INSTALLED_CADDY_TAG:-existing}); skipping engine download."
+ else
+  CADDY_FREE=$(df -Pk "$STAGE" | awk 'END{print $4}')
+  [ "$CADDY_FREE" -ge 98304 ] || { echo 'At least 96 MiB free in /tmp is required to download and extract the Caddy engine.' >&2;exit 1; }
+  CADDY_TARBALL="viya-caddy-linux-$ARCH.tar.gz"
+  CADDY_BASE="${GH_PROXY}https://github.com/ringer520/viya-proxy/releases/download/$CADDY_ENGINE_TAG"
+  echo "==> Downloading Caddy engine ($CADDY_ENGINE_TAG)"
+  download "$CADDY_BASE/$CADDY_TARBALL" "$STAGE/$CADDY_TARBALL" big || { echo 'Caddy engine archive download failed on every mirror.' >&2;exit 1; }
+  download "$CADDY_BASE/sha256sums.txt" "$STAGE/caddy-sha256sums.txt" fast || { echo 'Caddy engine checksum download failed on every mirror.' >&2;exit 1; }
+  CADDY_EXPECTED=$(awk -v f="$CADDY_TARBALL" '$2==f{print $1;exit}' "$STAGE/caddy-sha256sums.txt")
+  [ "${#CADDY_EXPECTED}" -eq 64 ] || { echo 'Caddy engine checksum missing.' >&2;exit 1; }
+  CADDY_ACTUAL=$(sha256sum "$STAGE/$CADDY_TARBALL" | awk '{print $1}')
+  [ "$CADDY_EXPECTED" = "$CADDY_ACTUAL" ] || { echo 'Caddy engine checksum mismatch; installation cancelled.' >&2;exit 1; }
+  tar -tzf "$STAGE/$CADDY_TARBALL" | awk '$0~/(^|\/)\.\.(\/|$)/||$0~/^\//{bad=1} END{exit bad}' || { echo 'Invalid Caddy archive paths.' >&2;exit 1; }
+  mkdir -p "$STAGE/caddy-stage"
+  tar -xzf "$STAGE/$CADDY_TARBALL" -C "$STAGE/caddy-stage"
+  rm -f "$STAGE/$CADDY_TARBALL"
+  if [ -f "$STAGE/caddy-stage/caddy-linux-$ARCH" ] && [ ! -L "$STAGE/caddy-stage/caddy-linux-$ARCH" ];then
+   mv -f "$STAGE/caddy-stage/caddy-linux-$ARCH" "$STAGE/$PKG/bin/caddy-linux-$ARCH"
+  elif [ -f "$STAGE/caddy-stage/bin/caddy-linux-$ARCH" ] && [ ! -L "$STAGE/caddy-stage/bin/caddy-linux-$ARCH" ];then
+   mv -f "$STAGE/caddy-stage/bin/caddy-linux-$ARCH" "$STAGE/$PKG/bin/caddy-linux-$ARCH"
+  else
+   echo "Caddy archive missing caddy-linux-$ARCH." >&2;exit 1
+  fi
+  HAVE_CADDY_PKG=1
+ fi
+fi
 DATA_DIR=$(uci -q get viya.main.data_dir || true)
 [ -n "$DATA_DIR" ] || DATA_DIR=$(sed -n 's/^DATA_DIR=\(\/[-A-Za-z0-9_/.]*\)$/\1/p' /etc/init.d/viya 2>/dev/null || true)
 DATA_DIR=${DATA_DIR:-/opt/viya/data}
@@ -209,12 +250,15 @@ if [ -f /etc/init.d/viya ];then
  STOPPED=1
 fi
 for file in viya caddy;do [ ! -f "/opt/viya/bin/$file" ] || cp -a "/opt/viya/bin/$file" "$BACKUP/$file";done
+[ ! -f /opt/viya/bin/.caddy-engine-version ] || cp -a /opt/viya/bin/.caddy-engine-version "$BACKUP/.caddy-engine-version"
 [ ! -d "$DATA_DIR" ] || cp -a "$DATA_DIR" "$BACKUP/data"
 [ ! -d /etc/viya/secrets ] || cp -a /etc/viya/secrets "$BACKUP/secrets"
 CHANGED=1
-for file in viya caddy;do
- cp "$STAGE/$PKG/bin/$file-linux-$ARCH" "/opt/viya/bin/$file.new";chmod 755 "/opt/viya/bin/$file.new";mv -f "/opt/viya/bin/$file.new" "/opt/viya/bin/$file"
-done
+cp "$STAGE/$PKG/bin/viya-linux-$ARCH" "/opt/viya/bin/viya.new";chmod 755 "/opt/viya/bin/viya.new";mv -f "/opt/viya/bin/viya.new" "/opt/viya/bin/viya"
+if [ "$HAVE_CADDY_PKG" -eq 1 ];then
+ cp "$STAGE/$PKG/bin/caddy-linux-$ARCH" "/opt/viya/bin/caddy.new";chmod 755 "/opt/viya/bin/caddy.new";mv -f "/opt/viya/bin/caddy.new" "/opt/viya/bin/caddy"
+ [ -z "$CADDY_ENGINE_TAG" ] || printf '%s\n' "$CADDY_ENGINE_TAG" > /opt/viya/bin/.caddy-engine-version
+fi
 if [ ! -f /etc/init.d/viya ];then
  cp "$STAGE/$PKG/deploy/openwrt/viya" /etc/init.d/viya
  if [ ! -f /etc/config/viya ];then

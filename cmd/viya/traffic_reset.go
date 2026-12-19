@@ -39,6 +39,6 @@ func (a *App) resetTraffic(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err)
 		return
 	}
-	invalidateTrafficCache()
+	a.trafficCache.invalidate()
 	writeJSON(w, 200, map[string]any{"ok": true})
 }

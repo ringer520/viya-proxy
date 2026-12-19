@@ -62,6 +62,7 @@ func (a *App) confirmRestoredApplication(ctx context.Context, running []byte) {
 	if configurationHash(desired) != configurationHash(running) {
 		return
 	}
+	a.setCaddyReady(true)
 	a.setApplyStage("applied", "配置已恢复")
 	a.journalApplication(desired, true)
 }

@@ -181,12 +181,8 @@ func TestExtractZipRejectsBombAndMkdirBadJSONReturns400(t *testing.T) {
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	dest := t.TempDir()
-	if _, err := extractZip(bytes.NewReader(buf.Bytes()), dest, 10, 5); err == nil {
-		t.Fatal("extractZip must fail when decompressed bytes exceed maxBytes")
-	}
-	if _, statErr := os.Stat(filepath.Join(dest, "big.txt")); !os.IsNotExist(statErr) {
-		t.Fatal("oversized extracted entry must be removed")
+	if _, err := planSiteZip(bytes.NewReader(buf.Bytes()), int64(buf.Len()), 10, 5); err == nil {
+		t.Fatal("must reject oversized archive before writing")
 	}
 
 	app, db, _ := newStaticFilesApp(t, "static.test")

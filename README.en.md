@@ -95,13 +95,13 @@ sudo systemctl restart viya
 
 | Area | What it does |
 | --- | --- |
-| Web services | Reverse proxy, static site and URL redirect; managed per HTTP/HTTPS listener with path matching, upstream tuning (including skipping TLS verification for self-signed upstreams), cloning and enable/disable |
+| Web services | Reverse proxy, static site (with built-in file manager and batch delete) and URL redirect; managed per HTTP/HTTPS listener with path matching, upstream tuning (including skipping TLS verification for self-signed upstreams), cloning and enable/disable |
 | TLS certificates | Issuance and auto-renewal, progress, custom upload; sites can reuse a matching wildcard certificate |
 | Dynamic DNS | A / AAAA / CNAME; follow the interface or pin an address, scheduled and manual updates; a pinned address that disappears is reported, not silently replaced |
 | DNS credentials | Cloudflare, DNSPod, Alibaba Cloud and others; encrypted at rest with a separate master key |
 | TCP / UDP forwarding | Single- or dual-protocol rules with 30-day connection and traffic stats, counted separately from web traffic |
 | Access control | IP/CIDR bans, access rules, login throttling, automatic banning, security headers |
-| Operations | Resource monitoring, access and program logs, traffic trends up to 90 days, configuration history, backup and restore |
+| Operations | Resource monitoring, access and program logs, traffic trends up to 90 days, encrypted config export/import and automatic recovery points (keeps 5) |
 | Accounts and UI | Administrator and read-only accounts, Chinese/English, six base themes plus three anime themes |
 
 ## Screenshots
@@ -145,7 +145,7 @@ curl -fsSL https://ghproxy.net/https://raw.githubusercontent.com/ringer520/viya-
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | GH_PROXY=https://gh-proxy.com/ sh
 ```
 
-The installer verifies the release SHA-256, creates a systemd service and enables it at boot. It needs `curl` or `wget`, `tar`, `python3` (3.6+) and system CA certificates, and will try to install missing dependencies with the system package manager. Downloads fall back to a mirror automatically; before fetching the release archive the installer samples 512 KiB from every route, orders them by measured throughput, switches source as soon as the average drops below 120 KB/s over 15 seconds, and only falls back to an unthrottled long download when every route is that slow. Running it as a normal user works too: it re-runs itself through `sudo`.
+The installer verifies release SHA-256 checksums, creates a systemd service and enables it at boot. Viya supports decoupled panel (~7 MB) and trimmed Caddy engine (~17 MB) releases: `v0.9.0` serves as a transition release that still bundles the trimmed Caddy binary so existing `<= v0.8.0` installs can web self-update directly; from `v0.9.1` onward routine releases ship only the ~7 MB panel package, downloading Caddy automatically on fresh installs and reusing it on upgrades. It needs `curl` or `wget`, `tar`, `python3` (3.6+) and system CA certificates, and will try to install missing dependencies with the system package manager. Before fetching large archives the installer samples 512 KiB from every route, orders them by measured throughput, switches source as soon as the average drops below 120 KB/s over 15 seconds, and only falls back to an unthrottled long download when every route is that slow. Running it as a normal user works too: it re-runs itself through `sudo`.
 
 <details>
 <summary>Port conflicts, firewall and pinning a version</summary>
@@ -161,7 +161,15 @@ With a host firewall enabled, allow the panel TCP port from your LAN as well as 
 Pin a release:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v0.8.0 sh
+curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v0.9.0 sh
+```
+
+You can also override the Caddy engine tag or skip downloading Caddy when `/opt/viya/bin/caddy` is already installed:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | SKIP_CADDY_DOWNLOAD=1 sh
+# Or install/update the Caddy engine directly
+sudo /opt/viya/bin/viya install-caddy
 ```
 
 Environment variables must stay on the right side of the pipe.
@@ -261,10 +269,10 @@ Pin a version and port:
 
 ```sh
 wget -O /tmp/viya-install.sh https://raw.githubusercontent.com/ringer520/viya-proxy/main/deploy/install-openwrt.sh
-VERSION=v0.8.0 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
+VERSION=v0.9.0 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
 ```
 
-Requires `curl` or `wget`, `tar`, `sha256sum`, `netstat`, UCI and HTTPS CA certificates (`ca-bundle` on opkg systems, `ca-certificates` on apk systems). `/opt` must be persistent or an attached external volume, and downloads need roughly 128 MiB free in `/tmp`. The installer never opens WAN ports on its own. On low-memory routers, prefer external storage or a separate Linux host.
+Requires `curl` or `wget`, `tar`, `sha256sum`, `netstat`, UCI and HTTPS CA certificates (`ca-bundle` on opkg systems, `ca-certificates` on apk systems). `/opt` must be persistent or an attached external volume; routine panel updates need roughly 48 MiB free in `/tmp`, and initial Caddy engine download needs roughly 96 MiB. The installer never opens WAN ports on its own. On low-memory routers, prefer external storage or a separate Linux host.
 
 The OpenWrt script passes POSIX shell syntax checks but has not been validated on every device; confirm firmware, CPU, storage and networking on the actual hardware. Before upgrading, copy data, keys and the binary to `/opt/viya/backups/install-*`.
 
@@ -276,7 +284,7 @@ In addition to one-click self-update under **Panel Settings → Version & Update
 
 **Linux (systemd)**
 
-1. **Re-run the installer (recommended)** — stops the service, backs up the current database and binaries, upgrades in place, and rolls back automatically on failure:
+1. **Re-run the installer (recommended)** — stops the service, backs up the current database and binaries, upgrades in place, and rolls back automatically on failure (`v0.9.0` is a transition release so existing `<= v0.8.0` installs can also use one-click web self-update directly; from `v0.9.1` onward web self-update downloads only the ~7 MB panel package):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | sh
@@ -284,7 +292,7 @@ curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.s
 curl -fsSL https://ghproxy.net/https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | GH_PROXY=https://ghproxy.net/ sh
 ```
 
-2. **Offline / manual archive upgrade** — download the release tarball (`viya-linux-amd64.tar.gz`, `arm64`, or `armv7`) and `sha256sums.txt` from [Releases](https://github.com/ringer520/viya-proxy/releases), verify the checksum, and run the bundled installer:
+2. **Offline / manual archive upgrade** — download the panel release tarball (`viya-linux-amd64.tar.gz`, `arm64`, or `armv7`) and `sha256sums.txt` from [Releases](https://github.com/ringer520/viya-proxy/releases), verify the checksum, and run the bundled installer (reuses an existing `/opt/viya/bin/caddy`; for a fresh offline host, also download `viya-caddy-linux-<arch>.tar.gz` from the matching `caddy-v*` engine release and place `caddy-linux-<arch>` inside `viya-linux-<arch>/bin/`):
 
 ```sh
 sha256sum -c sha256sums.txt --ignore-missing
@@ -292,11 +300,11 @@ tar -xzf viya-linux-amd64.tar.gz
 sudo sh viya-linux-amd64/deploy/install-debian.sh
 ```
 
-> To replace only the binaries without touching the systemd unit or helper scripts:
+> To replace only the panel binary without touching the systemd unit, helper scripts or installed Caddy engine:
 > ```sh
 > sudo systemctl stop viya.service
 > sudo install -m 755 viya-linux-amd64/bin/viya-linux-amd64 /opt/viya/bin/viya
-> sudo install -m 755 viya-linux-amd64/bin/caddy-linux-amd64 /opt/viya/bin/caddy
+> # To also install or update the Caddy engine: sudo /opt/viya/bin/viya install-caddy
 > sudo systemctl start viya.service
 > ```
 
@@ -308,7 +316,7 @@ docker compose pull && docker compose up -d
 
 **OpenWrt**
 
-Re-run the installer (or extract the tarball and run `sh viya-linux-<arch>/deploy/install-openwrt.sh`):
+Re-run the installer (or extract the tarball and run `sh viya-linux-<arch>/deploy/openwrt/install.sh`):
 
 ```sh
 wget -qO- https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | sh
@@ -362,7 +370,7 @@ pnpm --dir web build
 go build ./cmd/viya
 ```
 
-The frontend is written to `internal/web/dist/`, which is generated and not committed. Always run `pnpm --dir web build` first, otherwise `go build` fails because `go:embed` cannot find the files.
+The frontend is written to `internal/web/dist/`, which is generated and not committed. Always run `pnpm --dir web build` first, otherwise `go build` fails because `go:embed` cannot find the files. The Caddy engine can be fetched with `./viya install-caddy` or built independently from `build/caddy/` with `-tags "nobadger,nomysql,nopgx,nobbolt"`.
 
 Before pushing, run:
 
@@ -374,7 +382,7 @@ python3 scripts/check_i18n.py
 
 All three run in the `checks` workflow, so an untranslated Chinese string or a missing English entry fails the build.
 
-Pushing a `v*` tag triggers GitHub Actions, which builds amd64 / arm64 / armv7 packages with SHA-256 files plus multi-arch Docker images; release notes come from `docs/releases/<tag>.md`.
+Pushing a `v*` tag triggers GitHub Actions to build amd64 / arm64 / armv7 panel packages with SHA-256 files plus multi-arch Docker images (release notes come from `docs/releases/<tag>.md`); pushing a `caddy-v*` tag publishes the standalone trimmed Caddy engine packages.
 
 ## Uninstall
 

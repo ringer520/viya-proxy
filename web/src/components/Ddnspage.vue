@@ -4,7 +4,7 @@ import { apiFetch as fetch } from "../api";
 import { t } from "../i18n";
 import type { DDNSRecord } from "../types";
 import { clearListFilters, hasListFilter, listSearch, readOnly, statusFilter } from "../composables/useState";
-import { nextTick, ref } from "vue";
+import { nextTick, onDeactivated, ref } from "vue";
 
 import { ddnsFeedback, ddnsRunning, ddnsToggling, formatDDNSTime, openDDNS, removeDDNS, runDDNS, toggleDDNS, visibleDDNS } from "../composables/useNetwork";
 const searchOpen = ref(false);
@@ -26,6 +26,9 @@ const runsRecord = ref<DDNSRecord | null>(null);
 const runsList = ref<DDNSRunItem[]>([]);
 const runsLoading = ref(false);
 const runsError = ref("");
+onDeactivated(() => {
+  runsRecord.value = null;
+});
 async function openRuns(record: DDNSRecord) {
   runsRecord.value = record;
   runsList.value = [];
@@ -210,7 +213,7 @@ function resultText(record: DDNSRecord) {
         </div>
       </section>
       <div v-if="runsRecord" class="overlay" v-dialog>
-        <section class="modal ddns-runs-modal">
+        <section class="modal ddns-runs-modal" role="dialog" aria-modal="true">
           <div class="modal-top">
             <div>
               <span class="eyebrow">{{ t("动态 DNS") }}</span>

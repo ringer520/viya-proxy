@@ -69,10 +69,11 @@ download_once() {
   if command -v curl >/dev/null 2>&1; then
     case "$mode" in
       big)
-        # Abort once the transfer stays below 120 KB/s for 15 seconds. The
-        # release is 27 MB, so at 40 KB/s --max-time alone would burn the full
-        # ten minutes and then fail; retries are left to the mirror loop, since
-        # --retry would restart that same stopwatch on the same slow host.
+        # Abort once the transfer stays below 120 KB/s for 15 seconds. Even a
+        # ~7 MB panel package or ~17 MB Caddy engine archive would waste minutes
+        # on a 40 KB/s route if left to --max-time alone; retries are left to
+        # the mirror loop, since --retry would restart that stopwatch on the
+        # same slow host.
         curl -fL --connect-timeout 10 --max-time 900 \
           --speed-limit 122880 --speed-time 15 --progress-bar "$url" -o "$dest"
         ;;
@@ -105,7 +106,7 @@ sample_speed() {
   url="$1"
   # -L follows GitHub release 302 redirects to object storage; --max-filesize
   # makes a server that ignores Range fail immediately instead of streaming the
-  # whole 27 MB archive into /dev/null just to time it. Throughput is computed
+  # entire archive into /dev/null just to time it. Throughput is computed
   # from the transfer window only: on a 512 KiB sample, TLS and TTFB would
   # otherwise dominate and flatten every fast mirror into the same few hundred KB/s.
   metrics=$(curl -sL -o /dev/null -r 0-524287 -m 6 --max-filesize 1048576 \
@@ -222,12 +223,16 @@ if [ "$(id -u)" -ne 0 ]; then
   if [ -f "$0" ]; then
     # Started from a saved file (`curl -o install.sh` then `sh install.sh`):
     # reuse it instead of fetching the script again over the same flaky link.
-    exec sudo env VERSION="${VERSION:-}" VIYA_INSTALL_LISTEN="${VIYA_INSTALL_LISTEN:-}" \
+    exec sudo env VERSION="${VERSION:-}" CADDY_VERSION="${CADDY_VERSION:-}" \
+      SKIP_CADDY_DOWNLOAD="${SKIP_CADDY_DOWNLOAD:-}" \
+      VIYA_INSTALL_LISTEN="${VIYA_INSTALL_LISTEN:-}" \
       GH_PROXY="${GH_PROXY:-}" sh "$0"
   fi
   # Piped through `curl | sh`: the script body lives on stdin, so it cannot be
   # handed to a second shell and has to be fetched again under sudo.
-  exec sudo env VERSION="${VERSION:-}" VIYA_INSTALL_LISTEN="${VIYA_INSTALL_LISTEN:-}" GH_PROXY="${GH_PROXY:-}" \
+  exec sudo env VERSION="${VERSION:-}" CADDY_VERSION="${CADDY_VERSION:-}" \
+    SKIP_CADDY_DOWNLOAD="${SKIP_CADDY_DOWNLOAD:-}" \
+    VIYA_INSTALL_LISTEN="${VIYA_INSTALL_LISTEN:-}" GH_PROXY="${GH_PROXY:-}" \
     sh -c 'set -eu; task=$(mktemp -d); trap "rm -rf \"$task\"" EXIT; if command -v curl >/dev/null 2>&1; then curl -fL --retry 2 --connect-timeout 15 --max-time 120 "${GH_PROXY:-}https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh" -o "$task/install.sh"; else wget -O "$task/install.sh" "${GH_PROXY:-}https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh"; fi; sh "$task/install.sh"'
 fi
 
@@ -280,12 +285,13 @@ BASE_URL="${RELEASE_URL}/${TARBALL}"
 CHECKSUM_URL="${RELEASE_URL}/sha256sums.txt"
 
 # --- Dependency preflight ---------------------------------------------------
-# The release tarball ships the Viya and Caddy binaries as static builds, so
-# there are no runtime libraries to install. Downloading and extracting the
-# archive still needs tar + curl/wget, and every HTTPS request afterwards
-# (release download, Let's Encrypt ACME, one-click self-update) needs the
-# system CA bundle. Minimal images often lack one or more of these, so install
-# the missing ones through the host package manager.
+# Viya releases ship the static panel binary (~7 MB), and this installer fetches
+# the decoupled static Caddy engine (~17 MB) on demand, so there are no runtime
+# libraries to install. Downloading and extracting archives still needs tar +
+# curl/wget, and every HTTPS request afterwards (release download, Let's Encrypt
+# ACME, one-click self-update) needs the system CA bundle. Minimal images often
+# lack one or more of these, so install the missing ones through the host
+# package manager.
 have() { command -v "$1" >/dev/null 2>&1; }
 
 ca_bundle_present() {
@@ -363,14 +369,64 @@ fi
 echo "==> Release archive checksum verified."
 
 echo "==> Extracting $TARBALL"
+tar -tzf "$TASK_TMPDIR/$TARBALL" | awk -v p="$PKG/" 'index($0, p) != 1 || $0 ~ /(^|\/)\.\.(\/|$)/ { bad=1 } END { exit bad }' || {
+  echo "Error: invalid paths in release archive." >&2
+  exit 1
+}
 tar -xzf "$TASK_TMPDIR/$TARBALL" -C "$TASK_TMPDIR"
-if [ ! -f "$TASK_TMPDIR/$PKG/deploy/install-debian.sh" ] || [ ! -x "$TASK_TMPDIR/$PKG/bin/viya-linux-$ARCH" ] || [ ! -x "$TASK_TMPDIR/$PKG/bin/caddy-linux-$ARCH" ]; then
+if [ ! -f "$TASK_TMPDIR/$PKG/deploy/install-debian.sh" ] || [ ! -x "$TASK_TMPDIR/$PKG/bin/viya-linux-$ARCH" ]; then
   echo "Error: release archive is incomplete or does not match architecture $ARCH." >&2
   exit 1
 fi
 
+CADDY_ENGINE_TAG="${CADDY_VERSION:-}"
+if [ -z "$CADDY_ENGINE_TAG" ] && [ -s "$TASK_TMPDIR/$PKG/CADDY_ENGINE_TAG" ]; then
+  CADDY_ENGINE_TAG=$(tr -d ' \r\n' < "$TASK_TMPDIR/$PKG/CADDY_ENGINE_TAG")
+fi
+[ -n "$CADDY_ENGINE_TAG" ] || CADDY_ENGINE_TAG="caddy-v2.11.7-r1"
+
+# Viya releases ship only the panel (~7 MB). Download the decoupled Caddy
+# engine on demand when installing fresh or when the engine tag changes.
+if [ ! -x "$TASK_TMPDIR/$PKG/bin/caddy-linux-$ARCH" ]; then
+  INSTALLED_CADDY_TAG=$(tr -d ' \r\n' < /opt/viya/bin/.caddy-engine-version 2>/dev/null || true)
+  if [ -x /opt/viya/bin/caddy ] && { [ "${SKIP_CADDY_DOWNLOAD:-0}" = "1" ] || [ "$INSTALLED_CADDY_TAG" = "$CADDY_ENGINE_TAG" ]; }; then
+    echo "==> Reusing installed Caddy engine (${INSTALLED_CADDY_TAG:-existing}); skipping engine download."
+  else
+    CADDY_TARBALL="viya-caddy-linux-$ARCH.tar.gz"
+    CADDY_RELEASE_URL="${GH_PROXY}https://github.com/${REPO}/releases/download/${CADDY_ENGINE_TAG}"
+    echo "==> Downloading Caddy engine (${CADDY_ENGINE_TAG}) from ${CADDY_RELEASE_URL}/${CADDY_TARBALL}"
+    download "${CADDY_RELEASE_URL}/${CADDY_TARBALL}" "$TASK_TMPDIR/$CADDY_TARBALL" big
+    download "${CADDY_RELEASE_URL}/sha256sums.txt" "$TASK_TMPDIR/caddy-sha256sums.txt" fast
+    CADDY_EXPECTED=$(awk -v file="$CADDY_TARBALL" '$2 == file { print $1; exit }' "$TASK_TMPDIR/caddy-sha256sums.txt")
+    if [ "${#CADDY_EXPECTED}" -ne 64 ]; then
+      echo "Error: no valid SHA-256 entry found for $CADDY_TARBALL." >&2
+      exit 1
+    fi
+    CADDY_ACTUAL=$(sha256sum "$TASK_TMPDIR/$CADDY_TARBALL" | awk '{print $1}')
+    if [ "$CADDY_ACTUAL" != "$CADDY_EXPECTED" ]; then
+      echo "Error: Caddy engine archive checksum mismatch; refusing to install." >&2
+      exit 1
+    fi
+    echo "==> Caddy engine checksum verified."
+    mkdir -p "$TASK_TMPDIR/caddy-stage"
+    tar -tzf "$TASK_TMPDIR/$CADDY_TARBALL" | awk '$0 ~ /(^|\/)\.\.(\/|$)/ || $0 ~ /^\// { bad=1 } END { exit bad }' || {
+      echo "Error: invalid paths in Caddy engine archive." >&2
+      exit 1
+    }
+    tar -xzf "$TASK_TMPDIR/$CADDY_TARBALL" -C "$TASK_TMPDIR/caddy-stage"
+    if [ -x "$TASK_TMPDIR/caddy-stage/caddy-linux-$ARCH" ]; then
+      mv -f "$TASK_TMPDIR/caddy-stage/caddy-linux-$ARCH" "$TASK_TMPDIR/$PKG/bin/caddy-linux-$ARCH"
+    elif [ -x "$TASK_TMPDIR/caddy-stage/bin/caddy-linux-$ARCH" ]; then
+      mv -f "$TASK_TMPDIR/caddy-stage/bin/caddy-linux-$ARCH" "$TASK_TMPDIR/$PKG/bin/caddy-linux-$ARCH"
+    else
+      echo "Error: Caddy engine archive does not contain caddy-linux-$ARCH." >&2
+      exit 1
+    fi
+  fi
+fi
+
 echo "==> Installing"
-sh "$TASK_TMPDIR/$PKG/deploy/install-debian.sh"
+CADDY_ENGINE_TAG="$CADDY_ENGINE_TAG" sh "$TASK_TMPDIR/$PKG/deploy/install-debian.sh"
 
 echo
 echo "==> Viya installed successfully."

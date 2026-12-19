@@ -724,7 +724,7 @@ func (a *App) downloadAndSwap(tag string) error {
 	}
 	defer os.RemoveAll(stageDir)
 
-	viyaStage, caddyStage, err := extractArchiveBinaries(archivePath, stageDir)
+	viyaStage, caddyStage, caddyEngineTag, err := extractArchiveBinaries(archivePath, stageDir)
 	if err != nil {
 		return err
 	}
@@ -742,26 +742,48 @@ func (a *App) downloadAndSwap(tag string) error {
 	if caddyPath == "" {
 		caddyPath = filepath.Join(filepath.Dir(selfPath), "caddy")
 	}
-	// Caddy is a subprocess, so a missing path is not fatal: the new binary
-	// can still come up and the engine can be fixed later.
-	if warning := swapEngineBinaryWith(caddyPath, func() error {
-		return replaceExecutableFromFile(caddyPath, caddyStage)
-	}); warning != "" {
-		setVersionUpdateWarning(warning)
+	// Caddy is decoupled from the Viya archive. Keep the existing local engine
+	// on routine updates; only swap when the archive bundles one (legacy
+	// packages), the binary is missing, or the engine tag changed.
+	if caddyStage != "" {
+		if warning := swapEngineBinaryWith(caddyPath, func() error {
+			if err := replaceExecutableFromFile(caddyPath, caddyStage); err != nil {
+				return err
+			}
+			_ = writeCaddyEngineTag(caddyPath, caddyEngineTag)
+			return nil
+		}); warning != "" {
+			setVersionUpdateWarning(warning)
+		}
+	} else {
+		wantTag := strings.TrimSpace(caddyEngineTag)
+		if wantTag == "" {
+			wantTag = requiredCaddyEngineTag
+		}
+		if shouldDownloadCaddyEngine(caddyPath, wantTag, requiredCaddyEngineTag) {
+			setVersionUpdateProgress("正在更新代理引擎", 95, nil)
+			if warning := swapEngineBinaryWith(caddyPath, func() error {
+				return downloadAndInstallCaddyEngine(caddyPath, wantTag, tempRoot, nil)
+			}); warning != "" {
+				setVersionUpdateWarning(warning)
+			}
+		} else {
+			slog.Info("self-update: Caddy engine already compatible, skipping download", "tag", wantTag)
+		}
 	}
 	setVersionUpdateProgress("正在重启", 97, nil)
 	return nil
 }
 
-func extractArchiveBinaries(archivePath, stageDir string) (viyaStage, caddyStage string, err error) {
+func extractArchiveBinaries(archivePath, stageDir string) (viyaStage, caddyStage, caddyEngineTag string, err error) {
 	f, err := os.Open(archivePath)
 	if err != nil {
-		return "", "", errors.New("无法打开已下载的压缩包")
+		return "", "", "", errors.New("无法打开已下载的压缩包")
 	}
 	defer f.Close()
 	gz, err := gzip.NewReader(f)
 	if err != nil {
-		return "", "", errors.New("无法解析新版本压缩包")
+		return "", "", "", errors.New("无法解析新版本压缩包")
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
@@ -771,12 +793,19 @@ func extractArchiveBinaries(archivePath, stageDir string) (viyaStage, caddyStage
 			break
 		}
 		if nextErr != nil {
-			return "", "", errors.New("无法读取新版本压缩包")
+			return "", "", "", errors.New("无法读取新版本压缩包")
 		}
 		if hdr.Typeflag != tar.TypeReg || hdr.Size < 0 || hdr.Size > 256<<20 {
 			continue
 		}
 		name := filepath.Base(hdr.Name)
+		if name == "CADDY_ENGINE_TAG" && hdr.Size <= 256 {
+			raw, readErr := io.ReadAll(io.LimitReader(tr, hdr.Size))
+			if readErr == nil {
+				caddyEngineTag = strings.TrimSpace(string(raw))
+			}
+			continue
+		}
 		var destName string
 		if strings.HasPrefix(name, "viya-linux-") {
 			destName = "viya-new"
@@ -788,12 +817,12 @@ func extractArchiveBinaries(archivePath, stageDir string) (viyaStage, caddyStage
 		destPath := filepath.Join(stageDir, destName)
 		out, openErr := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 		if openErr != nil {
-			return "", "", errors.New("无法暂存新版本二进制")
+			return "", "", "", errors.New("无法暂存新版本二进制")
 		}
 		_, copyErr := io.Copy(out, io.LimitReader(tr, hdr.Size))
 		closeErr := out.Close()
 		if copyErr != nil || closeErr != nil {
-			return "", "", errors.New("无法读取新版本二进制")
+			return "", "", "", errors.New("无法读取新版本二进制")
 		}
 		if destName == "viya-new" {
 			viyaStage = destPath
@@ -801,10 +830,10 @@ func extractArchiveBinaries(archivePath, stageDir string) (viyaStage, caddyStage
 			caddyStage = destPath
 		}
 	}
-	if viyaStage == "" || caddyStage == "" {
-		return "", "", errors.New("新版本压缩包缺少二进制文件")
+	if viyaStage == "" {
+		return "", "", "", errors.New("新版本压缩包缺少二进制文件")
 	}
-	return viyaStage, caddyStage, nil
+	return viyaStage, caddyStage, caddyEngineTag, nil
 }
 
 type downloadMonitorOptions struct {

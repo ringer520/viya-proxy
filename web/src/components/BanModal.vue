@@ -15,7 +15,7 @@ import { retryApply } from "../composables/useApply";
 
 <template>
   <div v-if="showBan" class="overlay overlay-top" v-dialog>
-    <form class="modal" @submit.prevent="saveBan">
+    <form class="modal" role="dialog" aria-modal="true" @submit.prevent="saveBan">
       <div class="modal-top">
         <div>
           <span class="eyebrow">{{ t("IP 访问控制") }}</span>

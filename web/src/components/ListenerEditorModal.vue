@@ -21,7 +21,7 @@ import { hosts } from "../composables/useState";
 
 <template>
   <div v-if="showListenerEditor" class="overlay" v-dialog>
-    <form class="modal" @submit.prevent="saveListener">
+    <form class="modal" role="dialog" aria-modal="true" @submit.prevent="saveListener">
       <div class="modal-top">
         <h2>
           {{
@@ -102,6 +102,7 @@ import { hosts } from "../composables/useState";
           required
       /></label>
       <p
+        v-if="listenerChecking || listenerMessage"
         role="status"
         :class="listenerAvailable === false ? 'error' : 'probe-ok'"
       >

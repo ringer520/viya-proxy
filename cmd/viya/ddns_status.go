@@ -8,8 +8,16 @@ import (
 	"strings"
 )
 
-func (a *App) setDDNSStage(ctx context.Context, id int64, stage string) {
+// A superseded execution must not start another provider operation, even
+// when the previous request returned a response after cancellation.
+func (a *App) setDDNSStage(ctx context.Context, id int64, stage string) bool {
+	a.ddnsMu.Lock()
+	defer a.ddnsMu.Unlock()
+	if run := a.ddnsRunning[id]; run != nil && run.stale {
+		return false
+	}
 	_, _ = a.db.ExecContext(ctx, `UPDATE ddns_records SET last_stage=? WHERE id=?`, stage, id)
+	return true
 }
 func (a *App) redactDNSError(ctx context.Context, id int64, message string) string {
 	_, credentials, err := a.loadDNSProvider(ctx, id)

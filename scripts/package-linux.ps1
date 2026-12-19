@@ -9,7 +9,7 @@ $packageName = "viya-linux-amd64-$stamp"
 $packageRoot = Join-Path $releaseRoot $packageName
 New-Item -ItemType Directory -Force -Path (Join-Path $packageRoot 'bin'), (Join-Path $packageRoot 'deploy/systemd'), (Join-Path $packageRoot 'deploy/openwrt'), (Join-Path $packageRoot 'scripts'), (Join-Path $packageRoot 'docs') | Out-Null
 Copy-Item (Join-Path $repoRoot 'bin/viya-linux-amd64') (Join-Path $packageRoot 'bin/viya-linux-amd64')
-Copy-Item (Join-Path $repoRoot 'bin/caddy-linux-amd64') (Join-Path $packageRoot 'bin/caddy-linux-amd64')
+Copy-Item (Join-Path $repoRoot 'build/caddy/ENGINE_VERSION') (Join-Path $packageRoot 'CADDY_ENGINE_TAG')
 Copy-Item (Join-Path $repoRoot 'deploy/openwrt/viya') (Join-Path $packageRoot 'deploy/openwrt/viya')
 Copy-Item (Join-Path $repoRoot 'deploy/install-openwrt.sh') (Join-Path $packageRoot 'deploy/openwrt/install.sh')
 Copy-Item (Join-Path $repoRoot 'deploy/install-debian.sh') (Join-Path $packageRoot 'deploy/install-debian.sh')

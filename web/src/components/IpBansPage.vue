@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, onDeactivated, ref } from "vue";
 import AccessRuleInspector from "./AccessRuleInspector.vue";
 import { Ban, Pencil, Search, ShieldCheck, SlidersHorizontal, X } from "@lucide/vue";
 import { apiFetch as fetch } from "../api";
@@ -40,6 +40,9 @@ const policyOpen = ref(false);
 const policyLoading = ref(false);
 const policySaving = ref(false);
 const policyError = ref("");
+onDeactivated(() => {
+  policyOpen.value = false;
+});
 const policyForm = ref({
   enabled: true,
   threshold: 20,
@@ -169,7 +172,7 @@ async function savePolicy() {
         </div>
       </section>
       <div v-if="policyOpen" class="overlay" v-dialog>
-        <form class="modal" @submit.prevent="savePolicy">
+        <form class="modal" role="dialog" aria-modal="true" @submit.prevent="savePolicy">
           <div class="modal-top">
             <div>
               <span class="eyebrow">{{ t("自动防护") }}</span>

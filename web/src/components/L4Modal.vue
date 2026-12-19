@@ -20,7 +20,7 @@ async function checkPort(){checkBusy.value=true;checkNote.value='';try{const r=a
 
 <template>
   <div v-if="showL4" class="overlay" v-dialog>
-    <form class="modal" @submit.prevent="saveL4">
+    <form class="modal" role="dialog" aria-modal="true" @submit.prevent="saveL4">
       <div class="modal-top">
         <div>
           <span class="eyebrow">Layer4</span>

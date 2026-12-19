@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -20,7 +21,14 @@ import (
 func (a *App) startCaddy(dataDir string) error {
 	bin := a.caddyBin
 	if _, err := exec.LookPath(bin); err != nil {
-		return fmt.Errorf("Caddy binary %q is unavailable", bin)
+		if env("VIYA_AUTO_DOWNLOAD_CADDY", "") == "1" {
+			slog.Info("Caddy binary missing; downloading matching engine", "path", bin, "tag", requiredCaddyEngineTag)
+			if dlErr := downloadAndInstallCaddyEngine(bin, requiredCaddyEngineTag, dataDir, nil); dlErr != nil {
+				return fmt.Errorf("Caddy binary %q is unavailable and auto-download failed: %w", bin, dlErr)
+			}
+		} else {
+			return fmt.Errorf("Caddy binary %q is unavailable (run 'viya install-caddy' or set VIYA_CADDY_BIN)", bin)
+		}
 	}
 	initialConfig, _ := json.Marshal(map[string]any{"admin": map[string]any{"listen": a.adminListen, "config": map[string]any{"persist": false}}, "apps": map[string]any{}})
 	initial := initialConfig
@@ -33,8 +41,8 @@ func (a *App) startCaddy(dataDir string) error {
 	select {
 	case err := <-ready:
 		return err
-	case <-time.After(12 * time.Second):
-		return errors.New("等待 Caddy Admin API 超时")
+	case <-time.After(35 * time.Second):
+		return errors.New("等待 Caddy 启动和配置加载超时")
 	case <-a.ctx.Done():
 		return errors.New("启动被中断")
 	}
@@ -60,6 +68,8 @@ func (a *App) superviseCaddy(configPath string, firstReady chan<- error) {
 			backoff = min(backoff*2, 30*time.Second)
 			continue
 		}
+		a.caddyAdminUp.Store(false)
+		a.setCaddyReady(false)
 		a.caddyPID.Store(int64(cmd.Process.Pid))
 		slog.Info("Caddy process started", "pid", cmd.Process.Pid)
 		done := make(chan struct{})
@@ -73,19 +83,20 @@ func (a *App) superviseCaddy(configPath string, firstReady chan<- error) {
 		}()
 		readyErr := waitAdmin(a.ctx, done, &processErr, a.adminURL, 10*time.Second)
 		if readyErr == nil {
-			a.setCaddyReady(true)
-			if err := a.apply(a.ctx); err != nil {
+			// Keep the process and panel available for a manual retry if the
+			// saved configuration fails. A responsive bootstrap is not ready.
+			loadErr := a.reconcileCaddy()
+			if loadErr != nil {
 				slog.Error("saved proxy rules could not be applied; inspect the program logs")
 			} else {
 				slog.Info("saved proxy rules reconciled")
 			}
 			if first {
-				firstReady <- nil
+				firstReady <- loadErr
 				first = false
 			}
 			backoff = time.Second
 		} else {
-			a.setCaddyReady(false)
 			if first {
 				firstReady <- readyErr
 				first = false
@@ -94,10 +105,11 @@ func (a *App) superviseCaddy(configPath string, firstReady chan<- error) {
 		}
 		select {
 		case <-done:
+			a.caddyAdminUp.Store(false)
+			a.setCaddyReady(false)
 			if a.ctx.Err() != nil {
 				return
 			}
-			a.setCaddyReady(false)
 			slog.Error("Caddy exited; restarting", "error", processErr, "retry_in", backoff)
 			a.notify("caddy_exited", "Caddy 进程退出",
 				fmt.Sprintf("代理引擎已退出，将在 %.0f 秒后重启。错误：%v", backoff.Seconds(), processErr))
@@ -118,28 +130,68 @@ func (a *App) superviseCaddy(configPath string, firstReady chan<- error) {
 	}
 }
 
+func (a *App) reconcileCaddy() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.setCaddyReady(false)
+	a.caddyAdminUp.Store(true)
+	return a.applyLocked(a.ctx)
+}
+
+func probeCaddyAdmin(ctx context.Context, client *http.Client, adminURL string) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(adminURL, "/")+"/config/", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return false
+	}
+	// The bootstrap contains the admin listener and an empty apps object.
+	// Reject HTML, null, arrays, and unrelated JSON success responses.
+	var config struct {
+		Admin struct {
+			Listen string `json:"listen"`
+		} `json:"admin"`
+		Apps map[string]json.RawMessage `json:"apps"`
+	}
+	const limit = 20 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	return err == nil && len(body) <= limit && json.Unmarshal(body, &config) == nil &&
+		(config.Admin.Listen != "" || config.Apps != nil)
+}
+
 func waitAdmin(ctx context.Context, done <-chan struct{}, processErr *error, adminURL string, timeout time.Duration) error {
-	client := http.Client{Timeout: time.Second}
-	deadline := time.NewTimer(timeout)
-	defer deadline.Stop()
+	client := http.Client{Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		resp, err := client.Get(strings.TrimRight(adminURL, "/") + "/config/")
-		if err == nil {
-			resp.Body.Close()
-			if resp.StatusCode < 500 {
-				return nil
-			}
+		ready := probeCaddyAdmin(probeCtx, &client, adminURL)
+		select {
+		case <-done:
+			return fmt.Errorf("Caddy exited before Admin API became ready: %w", *processErr)
+		default:
+		}
+		if ready {
+			return nil
 		}
 		select {
 		case <-done:
 			return fmt.Errorf("Caddy exited before Admin API became ready: %w", *processErr)
 		case <-ticker.C:
-		case <-deadline.C:
+		case <-probeCtx.Done():
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return errors.New("等待 Caddy Admin API 超时")
-		case <-ctx.Done():
-			return ctx.Err()
 		}
 	}
 }
@@ -156,6 +208,11 @@ func waitContext(ctx context.Context, d time.Duration) bool {
 }
 
 func (a *App) setCaddyReady(ready bool) {
+	// Loading a configuration confirms both states. A rejected configuration
+	// alone does not mean the admin endpoint is down.
+	if ready {
+		a.caddyAdminUp.Store(true)
+	}
 	a.caddyReady.Store(ready)
 }
 

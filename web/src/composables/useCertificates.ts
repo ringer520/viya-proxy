@@ -1,4 +1,4 @@
-import {registerRefreshTask} from "./useRefresh";
+import { refreshSignal, registerRefreshTask } from "./useRefresh";
 import { apiFetch as fetch } from "../api";
 // Managed (ACME) certificates, the automatic certificate inventory, and
 // custom PEM uploads. Managed + inventory are refreshed inside `load()`, so
@@ -51,10 +51,14 @@ export function openManagedCert(cert?: ManagedCertificate, clone = false) {
   showManagedCert.value = true;
 }
 export async function refreshManagedCertificates() {
+  const signal = refreshSignal();
   try {
-    const r = await fetch("/api/v1/managed-certificates");
-    if (r.ok) managedCertificates.value = await r.json();
-  } catch {}
+    const r = await fetch("/api/v1/managed-certificates", { signal });
+    if (!r.ok) return false;
+    const data = await r.json();
+    if (!signal.aborted) managedCertificates.value = data;
+    return true;
+  } catch { return false; }
 }
 export async function requestCertificate() {
   if (!guardWrite() || managedCertBusy.value) return;
@@ -108,10 +112,14 @@ export async function removeManagedCert(cert: ManagedCertificate) {
 }
 export const automaticCertificates = ref<AutomaticCertificate[]>([]);
 export async function refreshCertificateInventory() {
+  const signal = refreshSignal();
   try {
-    const r = await fetch("/api/v1/certificate-inventory");
-    if (r.ok) automaticCertificates.value = await r.json();
-  } catch {}
+    const r = await fetch("/api/v1/certificate-inventory", { signal });
+    if (!r.ok) return false;
+    const data = await r.json();
+    if (!signal.aborted) automaticCertificates.value = data;
+    return true;
+  } catch { return false; }
 }
 export async function removeAutomaticCert(cert: AutomaticCertificate) {
   if (!guardWrite()) return;
@@ -191,4 +199,7 @@ export const visibleManagedCerts = computed(() =>
   ),
 );
 
-registerRefreshTask("certificates",async()=>Promise.all([refreshManagedCertificates(),refreshCertificateInventory()]),"certs");
+registerRefreshTask("certificates", async () => {
+  const results = await Promise.all([refreshManagedCertificates(), refreshCertificateInventory()]);
+  return results.every(Boolean);
+}, "certs");

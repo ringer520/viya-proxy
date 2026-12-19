@@ -264,6 +264,9 @@ func TestRemoveStoredCertificatesWildcardPreservesApex(t *testing.T) {
 
 func TestSiteAccessLogsMissingFileAndWildcardHost(t *testing.T) {
 	a := stabilityApp(t)
+	if err := a.initListenerSites(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := a.db.Exec(`INSERT INTO proxy_hosts(id,domain,upstream) VALUES(1,'*.example.com','http://127.0.0.1:8080')`); err != nil {
 		t.Fatal(err)
 	}

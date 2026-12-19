@@ -565,6 +565,36 @@
 .program-log-row time {
   color: #64748b;
 }
+.ddns-runs-modal {
+  width: min(680px, 100%);
+}
+.ddns-runs-modal .program-log-list {
+  max-height: min(60vh, 460px);
+  overflow-y: auto;
+}
+.ddns-runs-modal .program-log-row {
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: center;
+  font-size: 12px;
+}
+.ddns-runs-modal .program-log-row time {
+  white-space: nowrap;
+}
+.ddns-runs-modal .program-log-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ddns-runs-modal .program-log-row code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.ddns-runs-modal .program-log-row p {
+  grid-column: 1 / -1;
+  color: var(--danger, #e11d48);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
 .log-level {
   color: #3b82f6;
 }
@@ -596,6 +626,12 @@ html[data-theme="dark"] .workspace-help > div {
   }
   .program-log-row p {
     grid-column: 1/-1;
+  }
+  .ddns-runs-modal .program-log-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .ddns-runs-modal .program-log-row > span {
+    grid-column: 1 / -1;
   }
   .log-config-form {
     grid-template-columns: 1fr;

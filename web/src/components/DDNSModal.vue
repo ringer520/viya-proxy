@@ -22,7 +22,7 @@ import { networkInterfaces, providers, saving } from "../composables/useState";
 
 <template>
   <div v-if="showDDNS" class="overlay" v-dialog>
-    <form class="modal" @submit.prevent="saveDDNS">
+    <form class="modal" role="dialog" aria-modal="true" @submit.prevent="saveDDNS">
       <div class="modal-top">
         <div>
           <span class="eyebrow">DDNS</span>

@@ -583,8 +583,15 @@ html[data-palette] .dot {
   box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent);
 }
 
+html[data-palette] main.compact-viewport {
+  margin-left: 0;
+  max-width: 100%;
+  padding: 22px 16px 40px;
+}
 @media (max-width: 760px) {
   html[data-palette] main {
+    margin-left: 0;
+    max-width: 100%;
     padding: 22px 16px 40px;
   }
   /* 页头在窄屏改为纵向排列，flex-end 会变成“整体靠右”，必须回到左对齐 */
@@ -734,17 +741,32 @@ html[data-palette] .auth-modal label {
   color: var(--muted);
   font-weight: 600;
 }
-html[data-palette] .auth-modal label input {
+html[data-palette] .auth-modal input {
   background: var(--surface-2);
   border-color: var(--line);
   color: var(--text);
 }
-html[data-palette] .auth-modal label input::placeholder {
+html[data-palette] .auth-modal input::placeholder {
   color: color-mix(in srgb, var(--muted) 78%, transparent);
 }
-html[data-palette] .auth-modal label input:focus {
+html[data-palette] .auth-modal input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+html[data-palette] .error {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 36%, transparent);
+}
+html[data-palette] .listener-workspace .error {
+  color: var(--danger);
+}
+html[data-palette] .probe-ok {
+  color: var(--success);
+}
+html[data-palette] .listener-selected > span[role="status"] {
+  background: none;
+  border: 0;
 }
 html[data-palette] .auth-modal .auth-submit {
   min-height: 42px;

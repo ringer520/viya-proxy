@@ -13,7 +13,7 @@ if($Build){
   go build -trimpath -o bin/viya-preview.exe ./cmd/viya
   if($LASTEXITCODE -ne 0){throw 'Viya local build failed'}
   Push-Location (Join-Path $repoRoot 'build/caddy')
-  try {go build -trimpath -o ../../bin/caddy-preview.exe .;if($LASTEXITCODE -ne 0){throw 'Caddy local build failed'}} finally {Pop-Location}
+  try {go build -tags 'nobadger,nomysql,nopgx,nobbolt' -trimpath -o ../../bin/caddy-preview.exe .;if($LASTEXITCODE -ne 0){throw 'Caddy local build failed'}} finally {Pop-Location}
  }finally{Pop-Location}
 }
 $env:VIYA_LISTEN='127.0.0.1:18765'

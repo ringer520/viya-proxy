@@ -79,8 +79,8 @@ type ddnsProvider interface {
 func (a *App) listDDNSRecords(w http.ResponseWriter, r *http.Request) {
 	running := map[int64]bool{}
 	a.ddnsMu.Lock()
-	for id, active := range a.ddnsRunning {
-		running[id] = active
+	for id := range a.ddnsRunning {
+		running[id] = true
 	}
 	a.ddnsMu.Unlock()
 	rows, err := a.db.QueryContext(r.Context(), `SELECT id,name,comment,dns_provider_id,zone,record_name,record_type,cname_target,ip_source,interface_name,interface_ip,ttl_seconds,interval_minutes,enabled,last_ip,last_run_at,next_run_at,last_error,last_changed_at,last_success_at,last_status,last_stage FROM ddns_records ORDER BY name`)
@@ -385,12 +385,8 @@ func (a *App) saveDDNS(w http.ResponseWriter, r *http.Request, id int64, create 
 		}
 		v.ID = id
 	}
+	a.ddnsChangedLocked(v.ID, v.Enabled)
 	writeJSON(w, map[bool]int{true: 201, false: 200}[create], v)
-	// Saving a task is also an instruction to apply it: do not leave the
-	// operator waiting for the next one-minute tick after creating or editing.
-	if v.Enabled {
-		go a.runDDNSOnce(v.ID)
-	}
 }
 
 // sqlResult keeps mutation code small without exposing driver-specific result types.
@@ -426,6 +422,7 @@ func (a *App) deleteDDNSRecord(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, errors.New("DDNS 记录不存在"))
 		return
 	}
+	a.ddnsChangedLocked(id, false)
 	w.WriteHeader(204)
 }
 func (a *App) listDDNSRuns(w http.ResponseWriter, r *http.Request) {
@@ -457,22 +454,19 @@ func (a *App) runDDNSRecord(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("DDNS 记录 ID 无效"))
 		return
 	}
-	a.ddnsMu.Lock()
-	if a.ddnsRunning[id] {
-		a.ddnsMu.Unlock()
+	ctx, ok := a.beginDDNSRun(r.Context(), id)
+	if !ok {
 		fail(w, 409, errors.New("该 DDNS 任务正在更新中，请稍后再试"))
 		return
 	}
-	a.ddnsRunning[id] = true
-	a.ddnsMu.Unlock()
-	defer func() {
-		a.ddnsMu.Lock()
-		delete(a.ddnsRunning, id)
-		a.ddnsMu.Unlock()
-	}()
+	defer a.endDDNSRun(id)
 	// The network round trip runs outside ddnsMu so scheduling, export and
 	// other records are not blocked for up to 35 seconds.
-	ip, e := a.executeDDNSRecord(r.Context(), id, true)
+	ip, e := a.executeDDNSRecord(ctx, id, true)
+	if errors.Is(e, errDDNSChanged) {
+		fail(w, http.StatusConflict, errDDNSChanged)
+		return
+	}
 	if e != nil {
 		slog.Warn("DDNS record update failed", "id", id, "error", e)
 		fail(w, 502, errors.New("DDNS 更新未完成，请查看列表中的失败阶段与结果"))
@@ -488,42 +482,89 @@ func (a *App) runDDNSRecord(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "ip": ip, "last_run_at": completed})
 }
 
-func (a *App) beginDDNSRun(id int64) bool {
-	a.ddnsMu.Lock()
-	defer a.ddnsMu.Unlock()
-	if a.ddnsRunning == nil {
-		a.ddnsRunning = make(map[int64]bool)
-	}
-	if a.ddnsRunning[id] {
-		return false
-	}
-	a.ddnsRunning[id] = true
-	return true
+// Every active record owns one execution until its network request returns.
+// Saving supersedes that execution. Multiple edits replace one pending rerun,
+// while disabling or deleting the record clears it. All fields use ddnsMu.
+type ddnsExecution struct {
+	cancel context.CancelFunc
+	stale  bool
+	rerun  bool
 }
 
-// runDDNSOnce applies a saved task immediately, outside the request lifecycle.
-// It shares the in-flight guard with the minute ticker, so a save and a due
-// tick can never update the same record at once. The app context is used
-// instead of the request context: a completed HTTP request must not cancel a
-// DNS write that is still in flight.
-func (a *App) runDDNSOnce(id int64) {
-	if !a.beginDDNSRun(id) {
+var errDDNSChanged = errors.New("DDNS 任务已修改，已忽略旧的执行结果")
+
+func (a *App) beginDDNSRun(ctx context.Context, id int64) (context.Context, bool) {
+	a.ddnsMu.Lock()
+	defer a.ddnsMu.Unlock()
+	if a.ddnsRunning[id] != nil {
+		return nil, false
+	}
+	return a.reserveDDNSLocked(ctx, id), true
+}
+
+func (a *App) reserveDDNSLocked(ctx context.Context, id int64) context.Context {
+	if a.ddnsRunning == nil {
+		a.ddnsRunning = make(map[int64]*ddnsExecution)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	a.ddnsRunning[id] = &ddnsExecution{cancel: cancel}
+	return ctx
+}
+
+func (a *App) ddnsChangedLocked(id int64, enabled bool) {
+	delete(a.ddnsFailures, id)
+	if run := a.ddnsRunning[id]; run != nil {
+		run.stale, run.rerun = true, enabled
+		run.cancel()
 		return
 	}
-	defer a.endDDNSRun(id)
+	if enabled {
+		a.startSavedDDNSLocked(id)
+	}
+}
+
+func (a *App) startSavedDDNSLocked(id int64) {
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if _, err := a.executeDDNSRecord(ctx, id, false); err != nil {
-		slog.Warn("DDNS immediate update failed", "record_id", id, "error", err)
+	if ctx.Err() != nil {
+		return
 	}
+	// Reserve before releasing the save lock so a due tick cannot start
+	// a duplicate attempt. A finished browser request must not cancel it.
+	ctx = a.reserveDDNSLocked(ctx, id)
+	go func() {
+		defer a.endDDNSRun(id)
+		if _, err := a.executeDDNSRecord(ctx, id, false); err != nil && !errors.Is(err, errDDNSChanged) && ctx.Err() == nil {
+			slog.Warn("DDNS immediate update failed", "record_id", id, "error", err)
+		}
+	}()
+}
+
+func (a *App) isDDNSStale(id int64) bool {
+	a.ddnsMu.Lock()
+	defer a.ddnsMu.Unlock()
+	run := a.ddnsRunning[id]
+	return run != nil && run.stale
+}
+
+func (a *App) cancelActiveDDNSLocked() {
+	for id := range a.ddnsRunning {
+		a.ddnsChangedLocked(id, false)
+	}
+	clear(a.ddnsFailures)
 }
 
 func (a *App) endDDNSRun(id int64) {
 	a.ddnsMu.Lock()
+	defer a.ddnsMu.Unlock()
+	run := a.ddnsRunning[id]
+	run.cancel()
 	delete(a.ddnsRunning, id)
-	a.ddnsMu.Unlock()
+	if run.rerun {
+		a.startSavedDDNSLocked(id)
+	}
 }
 
 func (a *App) ddnsWorker() {
@@ -548,14 +589,15 @@ func (a *App) ddnsWorker() {
 					if a.ctx.Err() != nil {
 						return
 					}
-					if !a.beginDDNSRun(id) {
+					ctx, ok := a.beginDDNSRun(a.ctx, id)
+					if !ok {
 						continue
 					}
 					var due int
 					// A manual update or schedule edit may have happened while waiting.
-					err := a.db.QueryRowContext(a.ctx, `SELECT COUNT(*) FROM ddns_records WHERE id=? AND enabled=1 AND next_run_at<=?`, id, time.Now().Unix()).Scan(&due)
+					err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ddns_records WHERE id=? AND enabled=1 AND next_run_at<=?`, id, time.Now().Unix()).Scan(&due)
 					if err == nil && due > 0 {
-						if _, e := a.updateDDNSRecordNow(a.ctx, id); e != nil {
+						if _, e := a.executeDDNSRecord(ctx, id, false); e != nil && !errors.Is(e, errDDNSChanged) {
 							slog.Warn("DDNS update failed", "record_id", id, "error", e)
 						}
 					}
@@ -621,10 +663,6 @@ func providerFor(ctx context.Context, load func(context.Context, int64) (string,
 		return nil, errors.New("不支持该 DNS 服务商")
 	}
 }
-func (a *App) updateDDNSRecordNow(ctx context.Context, id int64) (string, error) {
-	return a.executeDDNSRecord(ctx, id, false)
-}
-
 func (a *App) executeDDNSRecord(ctx context.Context, id int64, manual bool) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
@@ -632,14 +670,22 @@ func (a *App) executeDDNSRecord(ctx context.Context, id int64, manual bool) (str
 	var enabled int
 	err := a.db.QueryRowContext(ctx, `SELECT id,name,comment,dns_provider_id,zone,record_name,record_type,cname_target,ip_source,interface_name,interface_ip,ttl_seconds,interval_minutes,enabled,last_ip FROM ddns_records WHERE id=?`, id).Scan(&v.ID, &v.Name, &v.Comment, &v.DNSProviderID, &v.Zone, &v.RecordName, &v.RecordType, &v.CNAMETarget, &v.IPSource, &v.InterfaceName, &v.InterfaceIP, &v.TTLSeconds, &v.IntervalMinutes, &enabled, &v.LastIP)
 	if err != nil {
+		if a.isDDNSStale(id) {
+			return "", errDDNSChanged
+		}
 		return "", errors.New("DDNS 记录不存在")
 	}
 	if enabled != 1 && !manual {
+		if a.isDDNSStale(id) {
+			return "", errDDNSChanged
+		}
 		return "", errors.New("DDNS 记录未启用")
 	}
 	status := "failed"
 	stage := "address"
-	a.setDDNSStage(ctx, id, stage)
+	if !a.setDDNSStage(ctx, id, stage) {
+		return "", errDDNSChanged
+	}
 	message := ""
 	observed := ""
 	if v.RecordType == "CNAME" {
@@ -659,14 +705,18 @@ func (a *App) executeDDNSRecord(ctx context.Context, id int64, manual bool) (str
 		message = err.Error()
 	} else {
 		stage = "credentials"
-		a.setDDNSStage(ctx, id, stage)
+		if !a.setDDNSStage(ctx, id, stage) {
+			return "", errDDNSChanged
+		}
 		provider, pErr := providerFor(ctx, a.loadDNSProvider, v.DNSProviderID)
 		if pErr != nil {
 			err = pErr
 			message = err.Error()
 		} else {
 			stage = "compare"
-			a.setDDNSStage(ctx, id, stage)
+			if !a.setDDNSStage(ctx, id, stage) {
+				return "", errDDNSChanged
+			}
 			records, gErr := provider.GetRecords(ctx, v.Zone+".")
 			if gErr != nil {
 				err = gErr
@@ -712,14 +762,18 @@ func (a *App) executeDDNSRecord(ctx context.Context, id int64, manual bool) (str
 					}
 					if err == nil {
 						stage = "update"
-						a.setDDNSStage(ctx, id, stage)
+						if !a.setDDNSStage(ctx, id, stage) {
+							return "", errDDNSChanged
+						}
 						_, err = provider.SetRecords(ctx, v.Zone+".", []libdns.Record{target})
 						if err != nil {
 							message = fmt.Sprintf("DNS provider rejected the record update: %v", err)
 						} else {
 							status = "updated"
 							stage = "verify"
-							a.setDDNSStage(ctx, id, stage)
+							if !a.setDDNSStage(ctx, id, stage) {
+								return "", errDDNSChanged
+							}
 							confirmed, verifyErr := provider.GetRecords(ctx, v.Zone+".")
 							if verifyErr != nil {
 								err = errors.New("DNS 已提交，但无法读取服务商记录验证，请重试检查")
@@ -744,6 +798,13 @@ func (a *App) executeDDNSRecord(ctx context.Context, id int64, manual bool) (str
 				}
 			}
 		}
+	}
+	// The check and the result transaction share the save/delete lock.
+	// A detached persistence context must never resurrect an obsolete run.
+	a.ddnsMu.Lock()
+	defer a.ddnsMu.Unlock()
+	if run := a.ddnsRunning[id]; run != nil && run.stale {
+		return "", errDDNSChanged
 	}
 	if message != "" {
 		message = a.redactDNSError(context.WithoutCancel(ctx), v.DNSProviderID, message)
@@ -771,7 +832,7 @@ func (a *App) executeDDNSRecord(ctx context.Context, id int64, manual bool) (str
 	if dbErr = tx.Commit(); dbErr != nil {
 		return observed, dbErr
 	}
-	a.trackDDNSOutcome(v.ID, v.Name, status, message)
+	a.trackDDNSOutcomeLocked(v.ID, v.Name, status, message)
 	if err != nil {
 		if message == "" {
 			message = "DDNS update failed"
@@ -806,28 +867,22 @@ func (a *App) toggleDDNSEnabled(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, errors.New("DDNS 记录不存在"))
 		return
 	}
+	a.ddnsChangedLocked(id, *input.Enabled)
 	writeJSON(w, 200, map[string]any{"enabled": *input.Enabled})
-	// Re-enabling a task should publish the current address right away too.
-	if *input.Enabled {
-		go a.runDDNSOnce(id)
-	}
 }
 
-// trackDDNSOutcome raises one alert after two consecutive failures, so a single
+// trackDDNSOutcomeLocked raises one alert after two consecutive failures, so a single
 // transient lookup does not notify while a broken provider credential does.
-func (a *App) trackDDNSOutcome(id int64, name, status, message string) {
-	a.ddnsMu.Lock()
+func (a *App) trackDDNSOutcomeLocked(id int64, name, status, message string) {
 	if a.ddnsFailures == nil {
 		a.ddnsFailures = make(map[int64]int)
 	}
 	if status != "failed" {
 		delete(a.ddnsFailures, id)
-		a.ddnsMu.Unlock()
 		return
 	}
 	count := a.ddnsFailures[id] + 1
 	a.ddnsFailures[id] = count
-	a.ddnsMu.Unlock()
 	if count == 2 {
 		a.notify("ddns_failed:"+fmt.Sprint(id), "DDNS 更新失败",
 			fmt.Sprintf("任务 %s 连续 2 次更新失败：%s", name, message))

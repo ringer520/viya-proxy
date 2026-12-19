@@ -9,7 +9,7 @@ import { fileApi, fileHeaders } from "./site-files/client";
 import type { Entry } from "./site-files/types";
 import { deepestFirst, filterEntries, pruneSelection, selectionState, toggleAll, toggleEntry } from "./site-files/selection";
 import type { Host } from "../types";
-import { useFileUpload } from "../composables/useFileUpload";
+import { siteUploadRequest, useFileUpload } from "../composables/useFileUpload";
 import { siteURL as buildSiteURL } from "../composables/useHosts";
 import { readOnly } from "../composables/useState";
 
@@ -66,8 +66,11 @@ watch(search, () => {
   selectedPaths.value = pruneSelection(selectedPaths.value, visibleEntries.value);
 });
 watch(() => props.host.id, () => {
+  abortUpload();
   selectedPaths.value = new Set();
   pendingBatchDelete.value = false;
+  cancelConflict();
+  cancelNewFile();
   path.value = "";
   void load();
 });
@@ -95,7 +98,7 @@ const upload = useFileUpload({
     if (dirInput.value) dirInput.value.value = "";
   },
 });
-const { uploadProgress, conflictPrompt, handleFiles, cancelConflict, confirmConflict, dropTransfer } = upload;
+const { uploadProgress, conflictPrompt, handleFiles, abortUpload, cancelConflict, confirmConflict, dropTransfer } = upload;
 
 async function load() {
   loading.value = true;
@@ -121,16 +124,19 @@ async function load() {
 
 function enter(entry: Entry) {
   if (!entry.is_dir) { void previewPane.value?.open(entry); return; }
+  if (busy.value) return;
   path.value = entry.path;
   void load();
 }
 function goUp() {
+  if (busy.value) return;
   const parts = path.value.split("/").filter(Boolean);
   parts.pop();
   path.value = parts.join("/");
   void load();
 }
 function goTo(crumb: { path: string }) {
+  if (busy.value) return;
   path.value = crumb.path;
   void load();
 }
@@ -142,7 +148,7 @@ function closeDrawer() {
 
 async function onDrop(event: DragEvent) {
   dragOver.value = false;
-  if (!canWrite.value) return;
+  if (!canWrite.value || busy.value) return;
   await dropTransfer(event.dataTransfer);
 }
 
@@ -184,11 +190,9 @@ async function confirmNewFile() {
   }
   busy.value = true; error.value = ""; note.value = "";
   try {
-    const formData = new FormData();
-    formData.append("path", path.value);
-    formData.append("files", new globalThis.File([""], name, { type: "text/plain" }));
-    formData.append("relative_paths", name);
-    const r = await fetch(api("/upload"), { method: "POST", headers: headers(), body: formData, credentials: "same-origin" });
+    const file = new globalThis.File([""], name, { type: "text/plain" });
+    const request = siteUploadRequest(path.value, [{ file, rel: name }], "create");
+    const r = await fetch(api(request.url), { method: "POST", headers: headers(), body: request.body, credentials: "same-origin" });
     const body = await r.json();
     if (!r.ok) throw Error(t(body.error) || t("创建文件失败"));
     newFileOpen.value = false; newFileName.value = "";
@@ -284,7 +288,7 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key !== "Escape") return;
   const pane = previewPane.value;
   if (pane?.isOpen()) { event.preventDefault(); event.stopImmediatePropagation(); pane.requestClose(); return; }
-  if (conflictPrompt.value) { event.preventDefault(); event.stopPropagation(); conflictPrompt.value = null; return; }
+  if (conflictPrompt.value) { event.preventDefault(); event.stopPropagation(); cancelConflict(); return; }
   if (pendingBatchDelete.value) { event.preventDefault(); event.stopPropagation(); pendingBatchDelete.value = false; return; }
   if (pendingDelete.value) { event.preventDefault(); event.stopPropagation(); pendingDelete.value = null; return; }
   if (newFileOpen.value) { event.preventDefault(); event.stopPropagation(); cancelNewFile(); return; }
@@ -303,6 +307,7 @@ onMounted(() => {
   void load();
 });
 onBeforeUnmount(() => {
+  abortUpload();
   document.removeEventListener("keydown", onKeydown, true);
   window.removeEventListener("beforeunload", protectUnload);
 });

@@ -107,6 +107,7 @@ type Layer4Rule struct {
 
 type App struct {
 	trafficMu      sync.Mutex
+	trafficCache   trafficResponseCache
 	caddyPID       atomic.Int64
 	applyStateMu   sync.RWMutex
 	applyState     ApplyState
@@ -121,6 +122,7 @@ type App struct {
 	secureCookies  bool
 	trustedProxies []*net.IPNet
 	ctx            context.Context
+	caddyAdminUp   atomic.Bool
 	caddyReady     atomic.Bool
 	masterKey      []byte
 	ddnsMu         sync.Mutex
@@ -129,7 +131,7 @@ type App struct {
 	dataDir        string
 	failCounts     map[string][]time.Time
 	applyKick      chan struct{}
-	ddnsRunning    map[int64]bool
+	ddnsRunning    map[int64]*ddnsExecution
 	ddnsFailures   map[int64]int
 	alertMu        sync.Mutex
 	alertLast      map[string]time.Time
@@ -149,7 +151,6 @@ type App struct {
 	panelDomainsMu    sync.Mutex
 	panelDomainsCache map[string]bool
 	panelDomainsAt    time.Time
-	autoBanApplyAt    atomic.Int64
 	nextBanExpiry     atomic.Int64
 	trafficStatMu     sync.Mutex
 	trafficFileStat   map[string]trafficStatEntry
@@ -250,7 +251,7 @@ func main() {
 		slog.Error("invalid Caddy Admin API address", "error", err)
 		os.Exit(1)
 	}
-	app := &App{db: db, adminURL: adminURL, adminListen: adminListen, caddyBin: env("VIYA_CADDY_BIN", filepath.Join("bin", "caddy")), secureCookies: secureCookies, trustedProxies: trustedProxies, ctx: runCtx, masterKey: masterKey, dataDir: dataDir, failCounts: make(map[string][]time.Time), certProgress: make(map[string]certificateProgress), applyKick: make(chan struct{}, 1), ddnsRunning: make(map[int64]bool)}
+	app := &App{db: db, adminURL: adminURL, adminListen: adminListen, caddyBin: env("VIYA_CADDY_BIN", filepath.Join("bin", "caddy")), secureCookies: secureCookies, trustedProxies: trustedProxies, ctx: runCtx, masterKey: masterKey, dataDir: dataDir, failCounts: make(map[string][]time.Time), certProgress: make(map[string]certificateProgress), applyKick: make(chan struct{}, 1)}
 	app.configureProgramLogging()
 	app.loadApplicationJournal()
 	if err := app.initListenerSites(); err != nil {

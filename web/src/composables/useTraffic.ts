@@ -1,9 +1,8 @@
-import {registerRefreshTask} from "./useRefresh";
 import { apiFetch as fetch } from "../api";
 // Traffic aggregation for web sites and layer4 forwards. Both sources are
 // merged on the overview; the helpers here precompute per-host/per-rule
 // indices so the template never re-derives them on every render.
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowReactive, watch } from "vue";
 import { t } from "../i18n";
 import type {
   Counters,
@@ -12,15 +11,56 @@ import type {
   SiteTraffic,
   TrafficRankRow,
 } from "../types";
-import { authenticated, csrfToken, hosts, l4Rules } from "./useState";
+import { authenticated, hosts, l4Rules } from "./useState";
 
+type TrafficRange = "24h" | "7d" | "30d" | "90d";
+type TrafficData = Record<string, SiteTraffic>;
+type Sample = { data: TrafficData; updatedAt: number; error: string };
+export const trafficRange = ref<TrafficRange>("24h");
+const section = ref("");
+const timezone = ref(-new Date().getTimezoneOffset() * 60);
+const samples = shallowReactive(new Map<string, Sample>());
+const pending = new Map<string, Promise<void>>();
+let controller = new AbortController();
+const emptyData: TrafficData = {};
 
-export const traffic = ref<Record<string, SiteTraffic>>({});
-export const l4Traffic = ref<Record<string, SiteTraffic>>({});
-export const trafficError = ref("");
+function trafficURL(kind: "proxy-hosts" | "layer4-rules", range: TrafficRange) {
+  return `/api/v1/${kind}/traffic?range=${range}&tz=${timezone.value}`;
+}
+const overviewURLs = computed(() => [
+  trafficURL("proxy-hosts", trafficRange.value),
+  trafficURL("layer4-rules", trafficRange.value),
+]);
+const visibleURLs = computed(() => {
+  switch (section.value) {
+    case "overview": return overviewURLs.value;
+    case "proxy-sites": return [trafficURL("proxy-hosts", "30d")];
+    case "layer4": return [trafficURL("layer4-rules", "30d")];
+    default: return [];
+  }
+});
+export const trafficError = computed(() =>
+  visibleURLs.value.map(url => samples.get(url)?.error).find(Boolean) || "",
+);
+// When a source is still showing a previous sample, report its actual age.
+export const trafficUpdatedAt = computed(() => visibleURLs.value.length
+  ? Math.min(...visibleURLs.value.map(url => samples.get(url)?.updatedAt ?? 0))
+  : 0,
+);
+export const trafficLoadedRange = computed(() =>
+  overviewURLs.value.every(url => samples.get(url)?.updatedAt) ? trafficRange.value : null,
+);
+export const traffic = computed(() => samples.get(overviewURLs.value[0])?.data ?? emptyData);
+export const l4Traffic = computed(() => samples.get(overviewURLs.value[1])?.data ?? emptyData);
 // List statistics always describe 30 days, regardless of the overview's selected range.
-const siteTrafficMonth = ref<Record<string, SiteTraffic>>({});
-const forwardTrafficMonth = ref<Record<string, SiteTraffic>>({});
+const webListSample = computed(() => samples.get(trafficURL("proxy-hosts", "30d")));
+const forwardListSample = computed(() => samples.get(trafficURL("layer4-rules", "30d")));
+const siteTrafficMonth = computed(() => webListSample.value?.data ?? emptyData);
+const forwardTrafficMonth = computed(() => forwardListSample.value?.data ?? emptyData);
+export const webListUpdatedAt = computed(() => webListSample.value?.updatedAt ?? 0);
+export const forwardListUpdatedAt = computed(() => forwardListSample.value?.updatedAt ?? 0);
+export const webListError = computed(() => webListSample.value?.error ?? "");
+export const forwardListError = computed(() => forwardListSample.value?.error ?? "");
 export const webListTotals = computed(() => sumRecent(siteTrafficMonth.value));
 export const forwardListTotals = computed(() => sumRecent(forwardTrafficMonth.value));
 function sumRecent(data: Record<string, SiteTraffic>) {
@@ -118,11 +158,8 @@ export const trafficHourIndex = computed(() => hourIndexFor(traffic.value));
 export const l4HourIndex = computed(() => hourIndexFor(l4Traffic.value));
 // Longer windows reuse the same card but aggregate by day. traffic_hours keeps
 // 90 days of hourly rows, so 90d is the widest honest window.
-export const trafficRange = ref<"24h" | "7d" | "30d" | "90d">("24h");
-export const trafficLoadedRange = ref<"24h" | "7d" | "30d" | "90d" | null>(null);
-// The window is chosen by the backend, so the series has to be re-fetched.
 watch(trafficRange, () => {
-  void refreshTraffic();
+  if (section.value === "overview") void refreshTraffic("navigate");
 });
 export const trafficDays = computed(() =>
   trafficRange.value === "90d"
@@ -135,10 +172,10 @@ export const trafficDays = computed(() =>
 );
 // Local midnight, matching the backend's day buckets. Using epoch modulo
 // 86400 here would put requests made before 08:00 in UTC+8 on the prior day.
-export const trafficDayStart = computed(() => {
-  const now = new Date();
+function localMidnight(now: Date) {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
-});
+}
+export const trafficDayStart = ref(localMidnight(new Date()));
 // Whole-network series for the overview trend card: web sites plus forwards.
 export const trafficTrend = computed(() => {
   const days = trafficDays.value;
@@ -216,50 +253,70 @@ export const trafficRanking = computed<TrafficRankRow[]>(() => {
   rows.sort((a, b) => b.bytes - a.bytes);
   return rows.slice(0, 6);
 });
-let trafficSequence = 0;
-export async function refreshTraffic() {
-  if (!authenticated.value) return;
-  const seq = ++trafficSequence;
-  const range = trafficRange.value;
-  const tz = -new Date().getTimezoneOffset() * 60;
+
+// The URL identifies one source, range and time zone. A late response can
+// populate its own sample without ever taking over the active page or range.
+async function readSample(url: string, signal: AbortSignal) {
   try {
-    const responses = await Promise.all([
-      fetch(`/api/v1/proxy-hosts/traffic?range=${range}&tz=${tz}`),
-      fetch(`/api/v1/layer4-rules/traffic?range=${range}&tz=${tz}`),
-      ...(range === "30d" ? [] : [fetch(`/api/v1/proxy-hosts/traffic?range=30d&tz=${tz}`),fetch(`/api/v1/layer4-rules/traffic?range=30d&tz=${tz}`)]),
-    ]);
-    const [siteRes,l4Res] = responses;
-    if (siteRes.status === 401 || l4Res.status === 401) {
-      authenticated.value = false;
-      csrfToken.value = "";
-      return;
-    }
-    if (responses.some(response=>!response.ok)) throw Error(t("流量统计暂不可用"));
-    const [siteData, l4Data] = await Promise.all([
-      siteRes.json(),
-      l4Res.json(),
-    ]);
-    if (seq !== trafficSequence) return;
-    traffic.value = siteData;
-    l4Traffic.value = l4Data;
-    trafficLoadedRange.value = range;
-    if (range === '30d') { siteTrafficMonth.value = siteData; forwardTrafficMonth.value = l4Data; }
-    else { const [webMonth,forwardMonth]=await Promise.all([responses[2]!.json(),responses[3]!.json()]); if(seq!==trafficSequence)return;siteTrafficMonth.value=webMonth;forwardTrafficMonth.value=forwardMonth; }
-    trafficError.value = "";
+    const response = await fetch(url, { signal });
+    if (!response.ok) throw Error(t("流量统计暂不可用"));
+    const data = await response.json();
+    if (!signal.aborted) samples.set(url, { data, updatedAt: Date.now(), error: "" });
   } catch (e) {
-    if (seq !== trafficSequence) return;
-    trafficError.value = e instanceof Error ? t(e.message) : t("统计读取失败");
+    if (signal.aborted) return;
+    const previous = samples.get(url);
+    samples.set(url, {
+      data: previous?.data ?? emptyData,
+      updatedAt: previous?.updatedAt ?? 0,
+      error: e instanceof Error ? t(e.message) : t("统计读取失败"),
+    });
+  } finally {
+    if (!signal.aborted) pending.delete(url);
   }
 }
 
-export function resetTrafficState() {
-  trafficSequence++;
-  traffic.value = {};
-  l4Traffic.value = {};
-  siteTrafficMonth.value = {};
-  forwardTrafficMonth.value = {};
-  trafficLoadedRange.value = null;
-  trafficError.value = "";
+function requestSample(url: string, navigating: boolean) {
+  const existing = pending.get(url);
+  if (existing) return existing;
+  // Reuse a just-loaded 30d overview sample on the corresponding list.
+  // Match the server's 3s cache lifetime, without delaying explicit refreshes.
+  const sample = samples.get(url);
+  if (navigating && sample && !sample.error && Date.now() - sample.updatedAt < 3000) return;
+  const request = readSample(url, controller.signal);
+  pending.set(url, request);
+  return request;
 }
 
-registerRefreshTask("traffic",refreshTraffic,"traffic");
+export function selectTrafficSection(next: string) {
+  section.value = next;
+  return refreshTraffic("navigate");
+}
+
+function invalidateTraffic(keepVisible = false) {
+  controller.abort();
+  controller = new AbortController();
+  pending.clear();
+  for (const url of samples.keys()) {
+    if (!keepVisible || !visibleURLs.value.includes(url)) samples.delete(url);
+  }
+}
+
+export async function refreshTraffic(mode: "poll" | "navigate" | "reload" | "reset" = "poll") {
+  // Ordinary writes can keep the last visible sample while refreshing.
+  // A statistics reset must discard every sample, even if the reload fails.
+  if (mode === "reload" || mode === "reset") invalidateTraffic(mode === "reload");
+  if (!authenticated.value) return;
+  const now = new Date();
+  const offset = -now.getTimezoneOffset() * 60;
+  if (offset !== timezone.value) {
+    invalidateTraffic();
+    timezone.value = offset;
+  }
+  trafficDayStart.value = localMidnight(now);
+  await Promise.all(visibleURLs.value.map(url => requestSample(url, mode === "navigate")));
+}
+
+export function resetTrafficState() {
+  invalidateTraffic();
+  section.value = "";
+}

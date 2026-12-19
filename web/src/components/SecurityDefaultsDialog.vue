@@ -6,7 +6,7 @@ import SitePolicyFields from './SitePolicyFields.vue'
 </script>
 <template>
   <div v-if="securityDialog.open" class="overlay security-policy-overlay" v-dialog>
-    <form class="modal security-modal policy-settings" @submit.prevent="saveSecurityDefaults">
+    <form class="modal security-modal policy-settings" role="dialog" aria-modal="true" @submit.prevent="saveSecurityDefaults">
       <div class="modal-top"><div><span class="eyebrow">{{securityDialog.scope==='global'?'VIYA / SECURITY':securityDialog.domain}}</span><h2><ShieldCheck :size="21"/>{{securityDialog.scope==='global'?t('全局默认策略'):t('域名安全策略')}}</h2></div><button class="icon-btn" type="button" :disabled="securitySaving" :aria-label="t('关闭')" @click="closeSecurityDialog"><X :size="18"/></button></div>
       <p class="inline-help">{{securityDialog.scope==='global'?t('作为所有跟随默认站点的兜底策略；更具体的域名策略和独立站点优先。'):t('用于当前域名及其子域；更具体的域名策略和独立站点不会被覆盖。')}}</p>
       <p v-if="securityError" class="policy-error" role="alert">{{securityError}}</p>

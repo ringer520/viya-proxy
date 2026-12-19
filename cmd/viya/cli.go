@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 type cliAction int
@@ -13,24 +15,28 @@ const (
 	cliStart cliAction = iota
 	cliVersion
 	cliHelp
+	cliInstallCaddy
 )
 
 const cliUsage = `Viya - Caddy reverse proxy manager
 
 Usage:
-  viya              Start the panel (no arguments)
-  viya version      Print build information and exit
+  viya                      Start the panel (no arguments)
+  viya install-caddy        Download and install the matching Caddy engine
+    [--force] [--tag TAG]
+  viya version              Print build information and exit
   viya --version
   viya -v
-  viya help         Show this help
+  viya help                 Show this help
 
 Configuration is provided through environment variables:
-  VIYA_LISTEN           Panel bind address (default 127.0.0.1:8181)
-  VIYA_DATA_DIR         Data directory (default ./data, resolved from the working directory)
-  VIYA_CADDY_ADMIN      Caddy admin API (default http://127.0.0.1:2019)
-  VIYA_CADDY_BIN        Caddy binary path
-  VIYA_MASTER_KEY_FILE  Master key path
-  VIYA_TRUSTED_PROXIES  Comma-separated trusted proxy networks
+  VIYA_LISTEN               Panel bind address (default 127.0.0.1:8181)
+  VIYA_DATA_DIR             Data directory (default ./data, resolved from the working directory)
+  VIYA_CADDY_ADMIN          Caddy admin API (default http://127.0.0.1:2019)
+  VIYA_CADDY_BIN            Caddy binary path
+  VIYA_AUTO_DOWNLOAD_CADDY  Set to 1 to download Caddy automatically at startup if missing
+  VIYA_MASTER_KEY_FILE      Master key path
+  VIYA_TRUSTED_PROXIES      Comma-separated trusted proxy networks
 
 When VIYA_LISTEN names a concrete non-loopback IP (for example a LAN address
 written by the systemd installer), Viya also binds 127.0.0.1 on the same port
@@ -64,9 +70,37 @@ func parseCLIArgs(args []string) (cliAction, error) {
 			return cliStart, fmt.Errorf("help takes no arguments, got %q", args[1])
 		}
 		return cliHelp, nil
+	case "install-caddy":
+		if _, _, err := parseInstallCaddyFlags(args[1:]); err != nil {
+			return cliStart, err
+		}
+		return cliInstallCaddy, nil
 	default:
 		return cliStart, fmt.Errorf("unknown argument %q", args[0])
 	}
+}
+
+func parseInstallCaddyFlags(args []string) (tag string, force bool, err error) {
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--force" || args[i] == "-f":
+			force = true
+		case args[i] == "--tag":
+			if i+1 >= len(args) || strings.TrimSpace(args[i+1]) == "" {
+				return "", false, fmt.Errorf("--tag requires a value")
+			}
+			i++
+			tag = strings.TrimSpace(args[i])
+		case strings.HasPrefix(args[i], "--tag="):
+			tag = strings.TrimSpace(strings.TrimPrefix(args[i], "--tag="))
+			if tag == "" {
+				return "", false, fmt.Errorf("--tag requires a value")
+			}
+		default:
+			return "", false, fmt.Errorf("unknown install-caddy flag %q", args[i])
+		}
+	}
+	return tag, force, nil
 }
 
 func printVersion(w io.Writer) {
@@ -75,7 +109,18 @@ func printVersion(w io.Writer) {
 	fmt.Fprintf(w, "  built:          %s\n", buildTime)
 	fmt.Fprintf(w, "  source:         %s\n", buildSource)
 	fmt.Fprintf(w, "  schema version: %d\n", schemaVersion)
+	fmt.Fprintf(w, "  caddy engine:   %s\n", requiredCaddyEngineTag)
 	fmt.Fprintf(w, "  runtime:        %s %s/%s\n", runtime.Version(), runtime.GOOS, runtime.GOARCH)
+}
+
+func resolveCLICaddyPath() string {
+	if explicit := strings.TrimSpace(os.Getenv("VIYA_CADDY_BIN")); explicit != "" {
+		return explicit
+	}
+	if selfPath, err := os.Executable(); err == nil && selfPath != "" {
+		return filepath.Join(filepath.Dir(selfPath), "caddy")
+	}
+	return filepath.Join("bin", "caddy")
 }
 
 // runCLI handles the non-server invocations. It returns true when main must
@@ -91,6 +136,34 @@ func runCLI(args []string) bool {
 			return true
 		case cliHelp:
 			fmt.Fprint(os.Stdout, cliUsage)
+			return true
+		case cliInstallCaddy:
+			tag, force, _ := parseInstallCaddyFlags(args[1:])
+			if tag == "" {
+				tag = requiredCaddyEngineTag
+			}
+			target := resolveCLICaddyPath()
+			if !force && caddyBinaryAvailable(target) && installedCaddyEngineTag(target) == tag {
+				fmt.Fprintf(os.Stdout, "Caddy engine %s is already installed at %s\n", tag, target)
+				return true
+			}
+			fmt.Fprintf(os.Stdout, "==> Installing Caddy engine (%s) to %s\n", tag, target)
+			var lastPct int64 = -1
+			err = downloadAndInstallCaddyEngine(target, tag, "", func(downloaded, total int64) {
+				if total <= 0 {
+					return
+				}
+				pct := downloaded * 100 / total
+				if pct/10 != lastPct/10 || pct == 100 {
+					lastPct = pct
+					fmt.Fprintf(os.Stdout, "    downloading... %d%%\n", pct)
+				}
+			})
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "viya install-caddy: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Fprintf(os.Stdout, "==> Caddy engine %s installed at %s\n", tag, target)
 			return true
 		}
 	}

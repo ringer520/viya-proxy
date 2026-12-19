@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -138,36 +139,51 @@ func (a *App) initTraffic() error {
 	return a.seedTrafficCursors()
 }
 
-// seedTrafficCursors records the current end of each active log under its
-// content identity. If Caddy rotates a log while the panel is starting (for
-// example when the logging config changes on upgrade), the rotated copy then
-// inherits this offset instead of being replayed from byte zero, which would
-// double-count traffic already stored in traffic_hours.
+// Recover the committed offset before Caddy can rotate an active file. Older
+// builds seeded the cursor from file size, which could include a partial line
+// or an unread backlog. Preserve any further progress made by a rotated copy.
 func (a *App) seedTrafficCursors() error {
-	// Nothing to protect on a fresh database, and a deliberate rebuild (tables
-	// cleared) must read every log from the beginning.
-	var tracked int
-	if err := a.db.QueryRow(`SELECT COUNT(*) FROM traffic_files`).Scan(&tracked); err != nil {
+	activePaths := []string{
+		filepath.Join(a.dataDir, "access.log"),
+		filepath.Join(a.dataDir, "l4-access.log"),
+	}
+	_, err := a.db.Exec(`INSERT INTO traffic_cursors(generation,offset,complete)
+		SELECT generation,MAX(offset),MAX(complete) FROM traffic_files
+		WHERE generation IN (
+			SELECT generation FROM traffic_files WHERE path IN (?,?) AND generation<>''
+		) GROUP BY generation
+		ON CONFLICT(generation) DO UPDATE SET offset=excluded.offset
+		WHERE traffic_cursors.complete=0 AND traffic_cursors.offset<>excluded.offset`,
+		activePaths[0], activePaths[1])
+	if err != nil {
 		return err
 	}
-	if tracked == 0 {
-		return nil
-	}
-	for _, name := range []string{"access.log", "l4-access.log"} {
-		path := filepath.Join(a.dataDir, name)
+	// Upgrades from pre-generation schemas leave generation='' on existing rows.
+	// Seed their committed offset from the active file's first line so a rotation
+	// on first startup cannot replay already-counted bytes.
+	for _, path := range activePaths {
+		var offset int64
+		var complete int
+		var gen string
+		if err := a.db.QueryRow(`SELECT offset,complete,generation FROM traffic_files WHERE path=?`, path).Scan(&offset, &complete, &gen); err != nil || gen != "" || offset <= 0 {
+			continue
+		}
 		f, err := os.Open(path)
 		if err != nil {
 			continue
 		}
 		first, readErr := bufio.NewReader(f).ReadBytes('\n')
-		info, statErr := f.Stat()
 		f.Close()
-		if readErr != nil || statErr != nil || len(first) == 0 {
+		if readErr != nil || len(first) == 0 {
 			continue
 		}
-		if _, err := a.db.Exec(`INSERT INTO traffic_cursors(generation,offset,complete) VALUES(?,?,0)
-			ON CONFLICT(generation) DO UPDATE SET offset=MAX(traffic_cursors.offset,excluded.offset)`,
-			trafficGeneration(path, first), info.Size()); err != nil {
+		gen = trafficGeneration(path, first)
+		if _, err := a.db.Exec(`UPDATE traffic_files SET generation=? WHERE path=? AND generation=''`, gen, path); err != nil {
+			return err
+		}
+		if _, err := a.db.Exec(`INSERT INTO traffic_cursors(generation,offset,complete) VALUES(?,?,?)
+			ON CONFLICT(generation) DO UPDATE SET offset=MAX(traffic_cursors.offset,excluded.offset),complete=MAX(traffic_cursors.complete,excluded.complete)`,
+			gen, offset, complete); err != nil {
 			return err
 		}
 	}
@@ -201,14 +217,15 @@ func legacyTrafficGeneration(first []byte) string {
 // builds recorded cursors under the family-less identity, so an upgrade has to
 // probe that too: otherwise every rotated file looks new and gets replayed,
 // which double-counts the stored traffic.
-func (a *App) inheritedTrafficOffset(generation string, first []byte) int64 {
+func (a *App) inheritedTrafficOffset(generation string, first []byte) (int64, error) {
 	for _, candidate := range []string{generation, legacyTrafficGeneration(first)} {
 		var offset int64
-		if err := a.db.QueryRowContext(a.ctx, `SELECT offset FROM traffic_cursors WHERE generation=?`, candidate).Scan(&offset); err == nil {
-			return offset
+		err := a.db.QueryRowContext(a.ctx, `SELECT offset FROM traffic_cursors WHERE generation=?`, candidate).Scan(&offset)
+		if !errors.Is(err, sql.ErrNoRows) {
+			return offset, err
 		}
 	}
-	return 0
+	return 0, nil
 }
 func normalizedLogHost(host string) string {
 	if name, _, err := net.SplitHostPort(host); err == nil {
@@ -227,6 +244,62 @@ func matchLogSite(host string, sites map[string]int64) int64 {
 	}
 	return 0
 }
+
+type logSitesByListener map[string]map[string]int64
+
+// Both the hourly counters and the per-site preview must resolve a request
+// against the same set of exact and wildcard routes. For a preview, check the
+// requested ID in this snapshot as well.
+func (a *App) logSites(ctx context.Context, requestedID int64) (logSitesByListener, error) {
+	rows, err := a.db.QueryContext(ctx, `SELECT id,domain,listener_id FROM proxy_hosts`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	sites := logSitesByListener{}
+	found := requestedID == 0
+	for rows.Next() {
+		var id int64
+		var domain, listenerID string
+		if err := rows.Scan(&id, &domain, &listenerID); err != nil {
+			return nil, err
+		}
+		found = found || id == requestedID
+		if sites[listenerID] == nil {
+			sites[listenerID] = map[string]int64{}
+		}
+		sites[listenerID][normalizedLogHost(domain)] = id
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, sql.ErrNoRows
+	}
+	return sites, nil
+}
+
+func (sites logSitesByListener) match(logger, host string) int64 {
+	if strings.HasPrefix(logger, "http.log.error") {
+		return 0
+	}
+	if listenerID, ok := strings.CutPrefix(logger, "http.log.access.viya_access_"); ok {
+		return matchLogSite(host, sites[listenerID])
+	}
+	// Legacy logs omit the listener. Only attribute them if exactly one
+	// listener matches, including cases where a wildcard is on another port.
+	var id int64
+	for _, domains := range sites {
+		if candidate := matchLogSite(host, domains); candidate != 0 {
+			if id != 0 {
+				return 0
+			}
+			id = candidate
+		}
+	}
+	return id
+}
+
 func (a *App) watchTraffic() {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
@@ -264,8 +337,11 @@ func (a *App) pruneTraffic(ctx context.Context) error {
 	}
 	// Error breakdown is statistics, not a log: it keeps only counts per
 	// site/hour/status and is pruned with the same retention window.
-	_, err := a.db.ExecContext(ctx, `DELETE FROM site_error_hours WHERE hour<?`, cutoff)
-	return err
+	if _, err := a.db.ExecContext(ctx, `DELETE FROM site_error_hours WHERE hour<?`, cutoff); err != nil {
+		return err
+	}
+	a.trafficCache.invalidate()
+	return nil
 }
 func (a *App) ingestTraffic() error {
 	a.trafficMu.Lock()
@@ -291,12 +367,17 @@ func (a *App) ingestTraffic() error {
 	return nil
 }
 func (a *App) ingestTrafficFile(path string) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if a.isTrafficFileComplete(path, info) {
-		return nil
+	active := filepath.Base(path) == "access.log" || filepath.Base(path) == "l4-access.log"
+	var info os.FileInfo
+	if !active {
+		var err error
+		info, err = os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if a.isTrafficFileComplete(path, info) {
+			return nil
+		}
 	}
 	// Offset and completion belong to the path, not to the shared content
 	// identity. traffic_cursors is consulted only when a log appears under a
@@ -314,16 +395,23 @@ func (a *App) ingestTrafficFile(path string) error {
 		haveFileCursor = true
 		// Rotated logs never change once complete; skip them without paying for a
 		// gzip header decompression every two seconds.
-		if complete != 0 && indexedSize == info.Size() && indexedMtime == info.ModTime().UnixNano() {
+		if !active && complete != 0 && indexedSize == info.Size() && indexedMtime == info.ModTime().UnixNano() {
 			a.markTrafficFileComplete(path, info)
 			return nil
 		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
 	}
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	// Stat the open file descriptor so size/mtime match the bytes we read,
+	// even if rotation or a late append happened after the fast-skip os.Stat.
+	if info, err = f.Stat(); err != nil {
+		return err
+	}
 	var source io.Reader = f
 	if strings.HasSuffix(path, ".gz") {
 		z, err := gzip.NewReader(f)
@@ -333,7 +421,7 @@ func (a *App) ingestTrafficFile(path string) error {
 		defer z.Close()
 		source = z
 	}
-	reader := bufio.NewReaderSize(source, 64*1024)
+	reader := bufio.NewReader(source)
 	first, err := reader.ReadBytes('\n')
 	if errors.Is(err, io.EOF) {
 		return nil
@@ -342,6 +430,12 @@ func (a *App) ingestTrafficFile(path string) error {
 		return err
 	}
 	generation := trafficGeneration(path, first)
+	// A stable size and mtime alone do not imply EOF: a previous poll may
+	// have stopped at the batch limit, or the file may have been replaced.
+	if active && fileGeneration == generation && offset == info.Size() &&
+		indexedSize == info.Size() && indexedMtime == info.ModTime().UnixNano() {
+		return nil
+	}
 	// Each file may only contribute the log kind it is named for. Historical
 	// files contain both kinds because Caddy used to duplicate every entry to
 	// every custom log; ignoring cross-kind lines keeps a re-ingest accurate.
@@ -351,12 +445,13 @@ func (a *App) ingestTrafficFile(path string) error {
 	// that was renamed after rotation. In both cases resume from the content
 	// cursor so already-consumed bytes are never counted twice.
 	if !haveFileCursor || (fileGeneration != "" && fileGeneration != generation) {
-		offset = a.inheritedTrafficOffset(generation, first)
-		complete = 0
+		if offset, err = a.inheritedTrafficOffset(generation, first); err != nil {
+			return err
+		}
 	}
-	if complete != 0 {
-		return nil
-	}
+	// Unchanged completed archives already returned above. Recheck EOF for
+	// changed files, including a late append after a rename.
+	complete = 0
 	// For .gz files info.Size() is the compressed size while offset is a
 	// position in the decompressed stream, so the two are not comparable.
 	if !strings.HasSuffix(path, ".gz") && offset > info.Size() {
@@ -388,70 +483,43 @@ func (a *App) ingestTrafficFile(path string) error {
 	} else {
 		reader = bufio.NewReader(io.MultiReader(strings.NewReader(string(first)), reader))
 	}
-	rows, err := a.db.QueryContext(a.ctx, `SELECT id,domain,listener_id FROM proxy_hosts`)
-	if err != nil {
-		return err
-	}
-	sites := map[string]int64{}
-	sitesByListener := map[string]map[string]int64{}
-	ambiguous := map[string]bool{}
-	for rows.Next() {
-		var id int64
-		var domain, listenerID string
-		if err = rows.Scan(&id, &domain, &listenerID); err != nil {
-			rows.Close()
+	var sites logSitesByListener
+	if !l4Source {
+		if sites, err = a.logSites(a.ctx, 0); err != nil {
 			return err
 		}
-		if sitesByListener[listenerID] == nil {
-			sitesByListener[listenerID] = map[string]int64{}
-		}
-		sitesByListener[listenerID][domain] = id
-		if sites[domain] != 0 {
-			delete(sites, domain)
-			ambiguous[domain] = true
-		}
-		if !ambiguous[domain] {
-			sites[domain] = id
-		}
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
 	}
 	// Map Caddy's layer4 connection lines back to rules. The log carries the
 	// protocol as "network" and the listen address as "local", which together
 	// disambiguate rules that share a port across tcp and udp.
-	l4PortToRule := map[string]int64{}
-	l4Rows, err := a.db.QueryContext(a.ctx, `SELECT id,listen_port,protocol FROM layer4_rules`)
-	if err != nil {
-		return err
-	}
-	for l4Rows.Next() {
-		var id int64
-		var port int
-		var protocol string
-		if err = l4Rows.Scan(&id, &port, &protocol); err != nil {
-			l4Rows.Close()
+	var l4PortToRule map[string]int64
+	if l4Source {
+		l4PortToRule = map[string]int64{}
+		l4Rows, err := a.db.QueryContext(a.ctx, `SELECT id,listen_port,protocol FROM layer4_rules`)
+		if err != nil {
 			return err
 		}
-		for _, p := range l4Protocols(protocol) {
-			l4PortToRule[p+":"+strconv.Itoa(port)] = id
+		for l4Rows.Next() {
+			var id int64
+			var port int
+			var protocol string
+			if err = l4Rows.Scan(&id, &port, &protocol); err != nil {
+				l4Rows.Close()
+				return err
+			}
+			for _, p := range l4Protocols(protocol) {
+				l4PortToRule[p+":"+strconv.Itoa(port)] = id
+			}
 		}
-	}
-	err = l4Rows.Err()
-	l4Rows.Close()
-	if err != nil {
-		return err
+		err = l4Rows.Err()
+		l4Rows.Close()
+		if err != nil {
+			return err
+		}
 	}
 	var resetAt string
 	_ = a.db.QueryRowContext(a.ctx, `SELECT value FROM panel_settings WHERE key='traffic_reset_at'`).Scan(&resetAt)
 	resetTime, _ := strconv.ParseFloat(resetAt, 64)
-	tx, err := a.db.BeginTx(a.ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	l4Agg := map[trafficDayKey]*trafficCounters{}
 	siteAgg := map[trafficDayKey]*trafficCounters{}
 	type errorHourKey struct {
@@ -464,7 +532,7 @@ func (a *App) ingestTrafficFile(path string) error {
 	for offset-start < 4<<20 {
 		line, e := reader.ReadBytes('\n')
 		if e == io.EOF {
-			if filepath.Base(path) != "access.log" && filepath.Base(path) != "l4-access.log" {
+			if !active {
 				complete = 1
 			}
 			break
@@ -509,20 +577,10 @@ func (a *App) ingestTrafficFile(path string) error {
 			// config; they duplicate access.log and must not be counted twice.
 			continue
 		}
-		// Caddy may log one failed request both as an error and as an access event.
-		if strings.HasPrefix(event.Logger, "http.log.error") {
-			continue
-		}
 		if event.Status < 100 || event.Status > 599 {
 			continue
 		}
-		listenerID := strings.TrimPrefix(event.Logger, "http.log.access.viya_access_")
-		id := int64(0)
-		if listenerID != event.Logger {
-			id = matchLogSite(event.Request.Host, sitesByListener[listenerID])
-		} else {
-			id = matchLogSite(event.Request.Host, sites)
-		}
+		id := sites.match(event.Logger, event.Request.Host)
 		if id == 0 {
 			continue
 		}
@@ -549,6 +607,12 @@ func (a *App) ingestTrafficFile(path string) error {
 		c.Upload += event.Upload
 		c.Download += event.Download
 	}
+	// Hold a connection only while committing the aggregates and both cursors.
+	tx, err := a.db.BeginTx(a.ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	if len(l4Agg) > 0 {
 		stmt, prepErr := tx.PrepareContext(a.ctx, `INSERT INTO layer4_traffic_hours(rule_id,hour,connections,upload,download) VALUES(?,?,?,?,?) ON CONFLICT(rule_id,hour) DO UPDATE SET connections=connections+excluded.connections,upload=upload+excluded.upload,download=download+excluded.download`)
 		if prepErr != nil {
@@ -654,7 +718,7 @@ func parseDaysWindow(raw string) (int, bool) {
 }
 
 func (a *App) siteTraffic(w http.ResponseWriter, r *http.Request) {
-	cachedTraffic(w, r, "site", func(target http.ResponseWriter) { a.siteTrafficUncached(target, r) })
+	a.trafficCache.serve(w, r, "site", func(target http.ResponseWriter) { a.siteTrafficUncached(target, r) })
 }
 
 func (a *App) siteTrafficUncached(w http.ResponseWriter, r *http.Request) {
@@ -766,7 +830,7 @@ func addTraffic(to *trafficCounters, from trafficCounters) {
 // l4Traffic mirrors siteTraffic for layer4 rules. "requests" carries the
 // connection count so the panel can reuse the same rendering for both.
 func (a *App) l4Traffic(w http.ResponseWriter, r *http.Request) {
-	cachedTraffic(w, r, "l4", func(target http.ResponseWriter) { a.l4TrafficUncached(target, r) })
+	a.trafficCache.serve(w, r, "l4", func(target http.ResponseWriter) { a.l4TrafficUncached(target, r) })
 }
 
 func (a *App) l4TrafficUncached(w http.ResponseWriter, r *http.Request) {
@@ -869,22 +933,26 @@ func (a *App) siteAccessLogs(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("站点 ID 无效"))
 		return
 	}
-	var domain string
-	if err = a.db.QueryRowContext(r.Context(), `SELECT domain FROM proxy_hosts WHERE id=?`, id).Scan(&domain); err != nil {
+	sites, err := a.logSites(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404, errors.New("站点不存在"))
+		return
+	}
+	if err != nil {
+		fail(w, 500, errors.New("无法读取站点访问日志"))
 		return
 	}
 	// Read straight from Caddy's rotating log file. Nothing about a single
 	// request is persisted, so this preview is bounded by whatever the engine
 	// still keeps on disk.
-	host := normalizedLogHost(domain)
 	events, err := readRecentLogFileWhere(filepath.Join(a.dataDir, "access.log"), 50, func(event map[string]any) bool {
 		if caddyLogKind(event) != "access" {
 			return false
 		}
 		request, _ := event["request"].(map[string]any)
 		value, _ := request["host"].(string)
-		return certificateMatchesDomain([]string{host}, normalizedLogHost(value))
+		logger, _ := event["logger"].(string)
+		return sites.match(logger, value) == id
 	})
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

@@ -14,7 +14,7 @@ import { providers } from "../composables/useState";
 
 <template>
   <div v-if="showManagedCert" class="overlay" v-dialog>
-    <form class="modal" @submit.prevent="requestCertificate">
+    <form class="modal" role="dialog" aria-modal="true" @submit.prevent="requestCertificate">
       <div class="modal-top">
         <div>
           <span class="eyebrow">{{ t("SSL 证书") }}</span>

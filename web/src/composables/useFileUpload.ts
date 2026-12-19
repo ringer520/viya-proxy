@@ -8,6 +8,22 @@ import { t } from "../i18n";
 // the current path/entries are injected, so the drawer stays the owner.
 
 export type UploadItem = { file: File; rel: string };
+type UploadMode = "ask" | "skip" | "overwrite" | "create";
+
+export function siteUploadRequest(path: string, items: UploadItem[], mode: UploadMode) {
+  const query = new URLSearchParams({
+    path,
+    overwrite: mode === "overwrite" ? "1" : mode === "ask" ? "ask" : "0",
+  });
+  if (mode === "create") query.set("create", "1");
+  const body = new FormData();
+  for (const item of items) {
+    body.append("files", item.file, item.file.name);
+    body.append("paths", item.rel);
+  }
+  return { url: `/upload?${query}`, body };
+}
+
 export type UploadResult = {
   ok: boolean;
   status: number;
@@ -15,6 +31,7 @@ export type UploadResult = {
   stored?: number;
   extracted?: number;
   skipped?: number;
+  conflicts?: string[];
 };
 
 export type FileUploadOptions = {
@@ -34,7 +51,12 @@ export function useFileUpload(options: FileUploadOptions) {
   const conflictPrompt = ref<{
     items: UploadItem[];
     conflicts: string[];
+    destination: string;
   } | null>(null);
+  let activeXhr: XMLHttpRequest | null = null;
+  let uploadSeq = 0;
+
+  const destination = () => options.api() + "?" + options.getPath();
 
   // A folder upload reports paths like "dist/assets/app.js"; drop the top-level
   // folder name so the contents land in the current directory, not a new one.
@@ -91,47 +113,81 @@ export function useFileUpload(options: FileUploadOptions) {
   async function collectFromItems(
     items: DataTransferItemList,
   ): Promise<UploadItem[]> {
-    const out: UploadItem[] = [];
+    // Capture every entry/file synchronously before the first await: once the
+    // drop handler yields, browsers lock DataTransfer into protected mode and
+    // subsequent webkitGetAsEntry()/getAsFile() calls return null.
+    const captured: Array<FileSystemEntry | File> = [];
     for (const item of Array.from(items)) {
       const getEntry = (item as DataTransferItem & {
         webkitGetAsEntry?: () => FileSystemEntry | null;
       }).webkitGetAsEntry;
-      const entry = getEntry?.();
+      const entry = getEntry?.call(item);
       if (entry) {
-        await walkEntry(entry, "", out, true);
+        captured.push(entry);
       } else {
         const file = item.getAsFile();
-        if (file) out.push({ file, rel: file.name });
+        if (file) captured.push(file);
+      }
+    }
+    const out: UploadItem[] = [];
+    for (const entry of captured) {
+      if (entry instanceof File) {
+        out.push({ file: entry, rel: entry.name });
+      } else {
+        await walkEntry(entry, "", out, true);
       }
     }
     return out;
   }
 
-  function conflictsFor(items: UploadItem[]): string[] {
-    const existing = new Set(options.getEntryPaths());
-    return items.map((i) => i.rel).filter((rel) => existing.has(rel));
-  }
-
   function beginUpload(items: UploadItem[]) {
     if (!items.length) return;
-    const conflicts = conflictsFor(items);
-    if (conflicts.length) {
-      conflictPrompt.value = { items, conflicts };
+    // A listing can be truncated. A local match can authorize a prompt for
+    // one file only. Check a full batch (including ZIP contents) on the server.
+    const path = options.getPath();
+    const { rel } = items[0]!;
+    if (items.length === 1 && !rel.includes("/") && !/\.zip$/i.test(rel) &&
+        options.getEntryPaths().includes(path ? `${path}/${rel}` : rel)) {
+      conflictPrompt.value = { items, conflicts: [rel], destination: destination() };
       return;
     }
-    void doUpload(items, true);
+    void doUpload(items, "ask");
+  }
+
+  function abortUpload() {
+    uploadSeq++;
+    if (activeXhr) {
+      const xhr = activeXhr;
+      activeXhr = null;
+      xhr.abort();
+    }
+    uploadProgress.value = null;
+    options.setBusy(false);
+    options.resetInputs();
   }
 
   function cancelConflict() {
     conflictPrompt.value = null;
+    options.resetInputs();
   }
   function confirmConflict(overwrite: boolean) {
-    const items = conflictPrompt.value?.items || [];
+    const prompt = conflictPrompt.value;
     conflictPrompt.value = null;
-    if (items.length) void doUpload(items, overwrite);
+    if (prompt && prompt.destination === destination()) {
+      void doUpload(prompt.items, overwrite ? "overwrite" : "skip");
+    } else {
+      options.resetInputs();
+    }
   }
 
-  async function doUpload(items: UploadItem[], overwrite: boolean) {
+  async function doUpload(items: UploadItem[], mode: UploadMode) {
+    const target = destination();
+    const seq = ++uploadSeq;
+    if (activeXhr) {
+      const prev = activeXhr;
+      activeXhr = null;
+      prev.abort();
+    }
     options.setBusy(true);
     options.setError("");
     options.setNote("");
@@ -139,9 +195,19 @@ export function useFileUpload(options: FileUploadOptions) {
     try {
       const body = await uploadWithXHR(
         items,
-        overwrite,
-        (p) => (uploadProgress.value = p),
+        mode,
+        seq,
+        (p) => {
+          if (seq === uploadSeq && target === destination()) {
+            uploadProgress.value = p;
+          }
+        },
       );
+      if (seq !== uploadSeq || target !== destination()) return;
+      if (body.status === 409 && body.conflicts?.length) {
+        conflictPrompt.value = { items, conflicts: body.conflicts, destination: target };
+        return;
+      }
       if (!body.ok) throw Error(t(body.error) || t("上传失败"));
       const stored = body.stored || 0;
       const extracted = body.extracted || 0;
@@ -157,32 +223,42 @@ export function useFileUpload(options: FileUploadOptions) {
       );
       await options.reload();
     } catch (e) {
-      options.setError(e instanceof Error ? e.message : t("上传失败"));
+      if (seq === uploadSeq && target === destination()) {
+        options.setError(e instanceof Error ? e.message : t("上传失败"));
+      }
     } finally {
-      options.setBusy(false);
-      uploadProgress.value = null;
-      options.resetInputs();
+      if (seq === uploadSeq) {
+        options.setBusy(false);
+        uploadProgress.value = null;
+        options.resetInputs();
+      }
     }
   }
 
   function uploadWithXHR(
     items: UploadItem[],
-    overwrite: boolean,
+    mode: UploadMode,
+    seq: number,
     onProgress: (p: number) => void,
   ): Promise<UploadResult> {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open(
-        "POST",
-        options.api(
-          `/upload?path=${encodeURIComponent(options.getPath())}&overwrite=${overwrite ? "1" : "0"}`,
-        ),
-      );
+      activeXhr = xhr;
+      const clearActive = () => {
+        if (activeXhr === xhr) activeXhr = null;
+      };
+      const { url, body } = siteUploadRequest(options.getPath(), items, mode);
+      xhr.open("POST", options.api(url));
       xhr.setRequestHeader("X-CSRF-Token", options.getCsrf());
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total);
       };
       xhr.onload = () => {
+        clearActive();
+        if (seq !== uploadSeq) {
+          resolve({ ok: false, status: 0 });
+          return;
+        }
         if (xhr.status === 401) {
           window.dispatchEvent(new Event("viya:session-expired"));
         }
@@ -196,29 +272,32 @@ export function useFileUpload(options: FileUploadOptions) {
           resolve({ ok: false, status: xhr.status, error: "invalid response" });
         }
       };
-      xhr.onerror = () => reject(new Error(t("网络错误，上传中断")));
-      const data = new FormData();
-      for (const item of items) {
-        // File names are sent separately from their relative path because the
-        // multipart layer strips directory components from a file's name.
-        data.append("files", item.file, item.file.name);
-        data.append("paths", item.rel);
-      }
-      xhr.send(data);
+      xhr.onabort = () => {
+        clearActive();
+        resolve({ ok: false, status: 0 });
+      };
+      xhr.onerror = () => {
+        clearActive();
+        reject(new Error(t("网络错误，上传中断")));
+      };
+      xhr.send(body);
     });
   }
 
   function handleFiles(files: FileList | File[] | null) {
     if (!files || !files.length) return;
-    beginUpload(Array.from(files).map((f) => ({ file: f, rel: relPathFor(f) })));
+    const items = Array.from(files).map((f) => ({ file: f, rel: relPathFor(f) }));
+    options.resetInputs();
+    beginUpload(items);
   }
 
   // Drop payloads prefer the Entry API (folders and nested structure); bare
   // file lists are the fallback for browsers that only expose files.
   async function dropTransfer(dataTransfer: DataTransfer | null) {
     if (dataTransfer?.items?.length) {
+      const target = destination();
       const items = await collectFromItems(dataTransfer.items);
-      if (items.length) beginUpload(items);
+      if (items.length && target === destination()) beginUpload(items);
       return;
     }
     handleFiles(dataTransfer?.files || null);
@@ -228,6 +307,7 @@ export function useFileUpload(options: FileUploadOptions) {
     uploadProgress,
     conflictPrompt,
     beginUpload,
+    abortUpload,
     cancelConflict,
     confirmConflict,
     handleFiles,

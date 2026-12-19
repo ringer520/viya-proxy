@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,10 +89,13 @@ func buildZip(t *testing.T, entries map[string]string) *bytes.Buffer {
 }
 
 func TestExtractZipRejectsEscapes(t *testing.T) {
-	dest := t.TempDir()
+	app, db, dest := newStaticFilesApp(t, "example.com")
+	defer db.Close()
 	for _, bad := range []string{"../evil.txt", "a/../../evil.txt", "dir/../../evil.txt"} {
 		buf := buildZip(t, map[string]string{bad: "x"})
-		if _, err := extractZip(buf, dest, 100, 1<<20); err == nil {
+		rec := httptest.NewRecorder()
+		app.uploadSiteFiles(rec, uploadRequest(t, map[string]string{"site.zip": buf.String()}))
+		if rec.Code != 400 {
 			t.Fatalf("entry %q should have been rejected", bad)
 		}
 	}
@@ -105,22 +109,21 @@ func TestExtractZipRejectsEscapes(t *testing.T) {
 }
 
 func TestExtractZipLimits(t *testing.T) {
-	dest := t.TempDir()
+	app, db, dest := newStaticFilesApp(t, "example.com")
+	defer db.Close()
 	buf := buildZip(t, map[string]string{"a.txt": strings.Repeat("x", 2048)})
-	if _, err := extractZip(buf, dest, 100, 1024); err == nil {
+	if _, err := planSiteZip(bytes.NewReader(buf.Bytes()), int64(buf.Len()), 100, 1024); err == nil {
 		t.Fatal("expected size limit error")
 	}
 	buf = buildZip(t, map[string]string{"a.txt": "x", "b.txt": "y"})
-	if _, err := extractZip(buf, dest, 1, 1<<20); err == nil {
+	if _, err := planSiteZip(bytes.NewReader(buf.Bytes()), int64(buf.Len()), 1, 1<<20); err == nil {
 		t.Fatal("expected entry count error")
 	}
 	buf = buildZip(t, map[string]string{"dir/ok.txt": "hello"})
-	count, err := extractZip(buf, dest, 100, 1<<20)
-	if err != nil {
-		t.Fatalf("happy path failed: %v", err)
-	}
-	if count != 1 {
-		t.Fatalf("want 1 extracted file, got %d", count)
+	rec := httptest.NewRecorder()
+	app.uploadSiteFiles(rec, uploadRequest(t, map[string]string{"site.zip": buf.String()}))
+	if rec.Code != 201 || !strings.Contains(rec.Body.String(), `"extracted":1`) {
+		t.Fatalf("happy path failed: %d %s", rec.Code, rec.Body.String())
 	}
 	body, err := os.ReadFile(filepath.Join(dest, "dir", "ok.txt"))
 	if err != nil || string(body) != "hello" {

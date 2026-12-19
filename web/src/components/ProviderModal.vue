@@ -60,7 +60,7 @@ const namePlaceholder = computed(() => {
 
 <template>
   <div v-if="showProvider" class="overlay overlay-top" v-dialog>
-    <form class="modal" @submit.prevent="saveProvider">
+    <form class="modal" role="dialog" aria-modal="true" @submit.prevent="saveProvider">
       <div class="modal-top">
         <div>
           <span class="eyebrow">{{ t("DNS 提供商") }}</span>

@@ -183,7 +183,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="show" class="overlay" v-dialog>
-    <form class="modal proxy-modal" @submit.prevent="save" @click="closeIconPickerOnOutsideClick">
+    <form class="modal proxy-modal" role="dialog" aria-modal="true" @submit.prevent="save" @click="closeIconPickerOnOutsideClick">
       <div class="modal-top">
         <div>
           <span class="eyebrow">{{ modalEyebrow }}</span>

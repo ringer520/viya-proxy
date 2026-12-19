@@ -25,7 +25,7 @@ watch(showCert, (open) => {
 
 <template>
   <div v-if="showCert" class="overlay overlay-top" v-dialog>
-    <form class="modal" @submit.prevent="saveCert">
+    <form class="modal" role="dialog" aria-modal="true" @submit.prevent="saveCert">
       <div class="modal-top">
         <div>
           <span class="eyebrow">{{ t("自定义证书") }}</span>

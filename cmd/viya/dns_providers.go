@@ -132,6 +132,12 @@ func (a *App) updateDNSProvider(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
+	// Preserve listenerMu -> ddnsMu -> mu order so provider_type checks stay
+	// synchronized with concurrent DDNS record creation/updates.
+	a.ddnsMu.Lock()
+	defer a.ddnsMu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	var currentType string
 	if err := a.db.QueryRowContext(r.Context(), `SELECT provider_type FROM dns_providers WHERE id=?`, id).Scan(&currentType); err != nil {
 		fail(w, http.StatusNotFound, errors.New("DNS 凭据不存在"))
@@ -179,7 +185,7 @@ func (a *App) updateDNSProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = a.db.ExecContext(r.Context(), `DELETE FROM provider_checks WHERE provider_id=?`, id)
 	if proxyHostReferences > 0 {
-		if err := a.apply(r.Context()); err != nil {
+		if err := a.applyLocked(r.Context()); err != nil {
 			fail(w, http.StatusBadGateway, errors.New("DNS 凭据已保存，但 Caddy 未能重新加载，请重试应用配置"))
 			return
 		}
@@ -193,6 +199,12 @@ func (a *App) deleteDNSProvider(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, errors.New("DNS 凭据 ID 无效"))
 		return
 	}
+	// Preserve listenerMu -> ddnsMu -> mu order so provider_type checks stay
+	// synchronized with concurrent DDNS record creation/updates.
+	a.ddnsMu.Lock()
+	defer a.ddnsMu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	var references int
 	if err := a.db.QueryRowContext(r.Context(), `SELECT (SELECT COUNT(*) FROM proxy_hosts WHERE dns_provider_id=?)+(SELECT COUNT(*) FROM managed_certificates WHERE dns_provider_id=?)+(SELECT COUNT(*) FROM ddns_records WHERE dns_provider_id=?)`, id, id, id).Scan(&references); err != nil {
 		fail(w, http.StatusInternalServerError, errors.New("无法检查 DNS 凭据引用"))

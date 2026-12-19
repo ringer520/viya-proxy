@@ -33,7 +33,7 @@ func archiveTestApp(t *testing.T) *App {
 	INSERT INTO panel_settings(key,value) VALUES('web_listeners','[]');`); err != nil {
 		t.Fatal(err)
 	}
-	return &App{db: db, dataDir: t.TempDir(), masterKey: bytes.Repeat([]byte{7}, 32), certProgress: map[string]certificateProgress{}, ddnsRunning: map[int64]bool{}, failCounts: map[string][]time.Time{}}
+	return &App{db: db, dataDir: t.TempDir(), masterKey: bytes.Repeat([]byte{7}, 32), certProgress: map[string]certificateProgress{}, failCounts: map[string][]time.Time{}}
 }
 
 func postJSON(t *testing.T, handler http.HandlerFunc, body any) *httptest.ResponseRecorder {

@@ -148,6 +148,8 @@ func (a *App) confirmAccessRule(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 func (a *App) restoreAccessRule(ctx context.Context) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	var id int64
 	var raw string
 	if err := a.db.QueryRowContext(ctx, `SELECT ban_id,before_json FROM access_rule_guards WHERE id=1`).Scan(&id, &raw); err != nil {
@@ -180,7 +182,7 @@ func (a *App) restoreAccessRule(ctx context.Context) error {
 	if operation.Actor == "" {
 		operation.Actor = "system"
 	}
-	if err = a.apply(context.WithValue(ctx, operationContextKey{}, operation)); err != nil {
+	if err = a.applyLocked(context.WithValue(ctx, operationContextKey{}, operation)); err != nil {
 		return err
 	}
 	_, err = a.db.ExecContext(ctx, `DELETE FROM access_rule_guards WHERE id=1`)

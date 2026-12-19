@@ -32,7 +32,7 @@ func (a *App) applyLocked(ctx context.Context) (result error) {
 	}
 	body = compiled
 	a.journalApplication(body, false)
-	if !a.isCaddyReady() {
+	if !a.caddyAdminUp.Load() {
 		// Run the standalone validator only when live Caddy /load is not available;
 		// live /load validates atomically in-process and rolls back on error.
 		a.setApplyStage("validating", "正在校验 Caddy 配置")
@@ -60,15 +60,22 @@ func (a *App) applyLocked(ctx context.Context) (result error) {
 	a.setApplyStage("applying", "正在平滑加载配置")
 	previous, err := a.livePolicyConfig(ctx)
 	if err != nil {
+		a.caddyAdminUp.Store(false)
+		a.setCaddyReady(false)
 		return fmt.Errorf("cannot snapshot running Caddy configuration; apply cancelled: %w", err)
 	}
+	a.caddyAdminUp.Store(true)
+	pid := a.caddyPID.Load()
 	loaded := false
 	defer func() {
 		if result != nil && !loaded {
 			recoveryCtx, recoveryCancel := context.WithTimeout(context.Background(), 25*time.Second)
 			defer recoveryCancel()
 			if err := a.restoreLivePolicyConfig(recoveryCtx, previous); err != nil {
+				a.setCaddyReady(false)
 				result = fmt.Errorf("application failed and runtime recovery could not be confirmed: %w", err)
+			} else if pid == 0 || a.caddyPID.Load() == pid {
+				a.caddyAdminUp.Store(true)
 			}
 		}
 	}()
@@ -80,6 +87,7 @@ func (a *App) applyLocked(ctx context.Context) (result error) {
 	client := http.Client{Timeout: 20 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
+		a.caddyAdminUp.Store(false)
 		return err
 	}
 	defer resp.Body.Close()
@@ -90,6 +98,9 @@ func (a *App) applyLocked(ctx context.Context) (result error) {
 		return cause
 	}
 	loaded = true
+	if pid == 0 || a.caddyPID.Load() == pid {
+		a.setCaddyReady(true)
+	}
 	a.journalApplication(body, true)
 	if err := a.cleanupDeletedSites(ctx); err != nil {
 		slog.Warn("deferred static file cleanup failed; will retry after next apply", "error", err)

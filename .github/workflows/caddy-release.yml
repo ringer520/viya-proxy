@@ -1,0 +1,90 @@
+name: Caddy Engine Release
+
+on:
+  push:
+    tags:
+      - "caddy-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Engine release tag (defaults to build/caddy/ENGINE_VERSION)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve engine tag
+        id: tag
+        run: |
+          set -eu
+          EXPECTED="$(tr -d ' \r\n' < build/caddy/ENGINE_VERSION)"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            if [ "$TAG" != "$EXPECTED" ]; then
+              echo "Tag $TAG does not match build/caddy/ENGINE_VERSION ($EXPECTED)" >&2
+              exit 1
+            fi
+          else
+            TAG="${{ inputs.tag }}"
+            [ -n "$TAG" ] || TAG="$EXPECTED"
+          fi
+          echo "name=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: build/caddy/go.sum
+
+      - name: Build trimmed Caddy binaries
+        run: |
+          set -eu
+          mkdir -p bin
+          TAGS="nobadger,nomysql,nopgx,nobbolt"
+          cd build/caddy
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+            go build -tags "$TAGS" -trimpath -buildvcs=false -ldflags "-s -w" \
+            -o ../../bin/caddy-linux-amd64 .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+            go build -tags "$TAGS" -trimpath -buildvcs=false -ldflags "-s -w" \
+            -o ../../bin/caddy-linux-arm64 .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
+            go build -tags "$TAGS" -trimpath -buildvcs=false -ldflags "-s -w" \
+            -o ../../bin/caddy-linux-armv7 .
+
+      - name: Package engine archives
+        run: |
+          set -eu
+          mkdir -p release
+          for arch in amd64 arm64 armv7; do
+            STAGE="dist/viya-caddy-linux-$arch"
+            mkdir -p "$STAGE"
+            cp "bin/caddy-linux-$arch" "$STAGE/caddy-linux-$arch"
+            printf '%s\n' "${{ steps.tag.outputs.name }}" > "$STAGE/ENGINE_VERSION"
+            GZIP=-9 tar -czf "release/viya-caddy-linux-$arch.tar.gz" -C "$STAGE" "caddy-linux-$arch" ENGINE_VERSION
+          done
+          cd release
+          sha256sum *.tar.gz > sha256sums.txt
+
+      - name: Publish engine release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: "Viya Caddy Engine (${{ steps.tag.outputs.name }})"
+          make_latest: false
+          body: |
+            Prebuilt, trimmed Caddy engine binaries for Viya (`amd64`, `arm64`, `armv7`).
+
+            Built from `build/caddy` with only Viya's required modules and `-tags "nobadger,nomysql,nopgx,nobbolt"`.
+            Viya's installer and `viya install-caddy` download these archives automatically on demand and verify them against `sha256sums.txt`.
+          files: |
+            release/viya-caddy-linux-*.tar.gz
+            release/sha256sums.txt

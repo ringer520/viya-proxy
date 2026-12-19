@@ -220,6 +220,7 @@ func (a *App) rollbackConfiguration(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	}
+	a.cancelActiveDDNSLocked()
 	if e = restore(cp.Payload); e == nil {
 		e = a.validateRestoredBindings(ctx)
 	}

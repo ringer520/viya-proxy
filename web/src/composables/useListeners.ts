@@ -5,7 +5,7 @@ import { apiFetch as fetch } from "../api";
 import { t, tr } from "../i18n";
 import type { WebListener } from "../types";
 import { confirmDeletion, csrfToken, guardWrite, hosts } from "./useState";
-import { load } from "./useRefresh";
+import { load, refreshSignal } from "./useRefresh";
 
 /** Which protocol the site list is filtered to; follows the selected listener. */
 export const siteExposureFilter = ref<"all" | "https" | "http">("https");
@@ -61,19 +61,39 @@ async function checkSelectedPort() {
       };
   }
 }
+const selectedListenerStorageKey = "viya-selected-listener";
+function readSavedListenerID() {
+  try {
+    return sessionStorage.getItem(selectedListenerStorageKey) || "";
+  } catch {
+    return "";
+  }
+}
+function saveSelectedListenerID(id: string) {
+  try {
+    if (id) sessionStorage.setItem(selectedListenerStorageKey, id);
+    else sessionStorage.removeItem(selectedListenerStorageKey);
+  } catch {}
+}
 export async function loadWebListeners(force = false) {
   if (listenerLoaded.value && !force) return;
+  const signal = refreshSignal();
   try {
-    const previousID = webListeners.value[selectedListener.value]?.id;
-    const r = await fetch("/api/v1/web-listeners");
+    const previousID = listenerLoaded.value
+      ? webListeners.value[selectedListener.value]?.id
+      : readSavedListenerID() || webListeners.value[selectedListener.value]?.id;
+    const r = await fetch("/api/v1/web-listeners", { signal });
     if (r.ok) {
       const next: WebListener[] = await r.json();
+      if (signal.aborted) return;
       webListeners.value = next;
       listenerLoaded.value = true;
       const idx = previousID ? next.findIndex((item) => item.id === previousID) : -1;
       selectListener(idx >= 0 ? idx : 0);
+      return true;
     }
   } catch {}
+  return false;
 }
 
 export function resetListeners() {
@@ -83,6 +103,7 @@ export function resetListeners() {
   listenerEditingIndex.value = null;
   selectedListener.value = 0;
   siteExposureFilter.value = "https";
+  saveSelectedListenerID("");
   selectedPortState.value = { checking: false, available: null, message: "" };
   webListeners.value = [
     { id: "https-main", protocol: "https", port: 443 },
@@ -91,7 +112,9 @@ export function resetListeners() {
 }
 export function selectListener(index: number) {
   selectedListener.value = index;
-  siteExposureFilter.value = webListeners.value[index]?.protocol || "https";
+  const current = webListeners.value[index];
+  siteExposureFilter.value = current?.protocol || "https";
+  if (listenerLoaded.value && current?.id) saveSelectedListenerID(current.id);
   void checkSelectedPort();
 }
 // crypto.randomUUID only exists in secure contexts, so a plain-HTTP panel

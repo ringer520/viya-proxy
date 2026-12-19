@@ -667,6 +667,9 @@ func (a *App) importConfiguration(w http.ResponseWriter, r *http.Request) {
 		return tx.Commit()
 	}
 	stripTransientSettings(payload.Tables)
+	// Cancel any in-flight DDNS requests immediately before replacing tables
+	// and running Caddy /load so stale external updates stop right away.
+	a.cancelActiveDDNSLocked()
 	if err = applyTables(payload.Tables); err == nil {
 		for _, file := range payload.Files {
 			dest := filepath.Join(a.dataDir, filepath.FromSlash(file.Path))
@@ -759,8 +762,13 @@ func (a *App) restoreRuntimeAfterImport(ctx context.Context, runtime []tableDump
 }
 
 func (a *App) reloadConfigCaches() {
+	// Imports and recovery hold ddnsMu and can reuse a record ID for a
+	// different task. Let the scheduler pick up the restored next_run_at.
+	a.cancelActiveDDNSLocked()
 	a.panelAccessCache.Store(a.readPanelAccess())
 	a.banPolicyCache.Store(a.readBanPolicy())
+	a.nextBanExpiry.Store(0)
+	a.trafficCache.invalidate()
 	a.panelDomainsMu.Lock()
 	a.panelDomainsAt = time.Time{}
 	a.panelDomainsMu.Unlock()

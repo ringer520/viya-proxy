@@ -28,7 +28,7 @@ RUN set -e; \
     ARMV=""; \
     if [ "$TARGETARCH" = "arm" ]; then ARMV="${TARGETVARIANT#v}"; fi; \
     CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GOARM=$ARMV \
-      go build -trimpath -buildvcs=false -ldflags "-s -w" -o /out/caddy .
+      go build -tags "nobadger,nomysql,nopgx,nobbolt" -trimpath -buildvcs=false -ldflags "-s -w" -o /out/caddy .
 
 # ---- Stage 3: Viya (control plane + embedded frontend, cross-compiled) ----
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS viya-builder
@@ -55,9 +55,12 @@ RUN set -e; \
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates tzdata
 
-COPY --from=viya-builder /out/viya /opt/viya/bin/viya
+# Put the rarely-changing Caddy engine in an earlier layer than Viya so image
+# updates only pull the ~16 MB control-plane layer.
 COPY --from=caddy-builder /out/caddy /opt/viya/bin/caddy
-RUN chmod +x /opt/viya/bin/viya /opt/viya/bin/caddy
+COPY --from=caddy-builder /src/build/caddy/ENGINE_VERSION /opt/viya/bin/.caddy-engine-version
+COPY --from=viya-builder /out/viya /opt/viya/bin/viya
+RUN chmod +x /opt/viya/bin/caddy /opt/viya/bin/viya
 
 ENV VIYA_LISTEN=0.0.0.0:8181 \
     VIYA_DATA_DIR=/var/lib/viya \

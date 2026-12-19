@@ -96,10 +96,9 @@ func (a *App) compileConfig(ctx context.Context) ([]byte, error) {
 	// Ban rules are a security policy: if they cannot be read, refuse to push a
 	// configuration that silently drops every rule. Capture all errors instead
 	// of continuing with an empty map.
+	// Compilation is also used for checkpoint comparisons without a /load.
+	// Only the expiry worker may consume the change that triggers a reload.
 	now := time.Now().Unix()
-	if _, err := a.db.ExecContext(ctx, `DELETE FROM ip_bans WHERE expires_at>0 AND expires_at<=?`, now); err != nil {
-		return nil, err
-	}
 	banRows, err := a.db.QueryContext(ctx, `SELECT id,domain,ip FROM ip_bans WHERE expires_at=0 OR expires_at>? ORDER BY domain,ip`, now)
 	if err != nil {
 		return nil, err

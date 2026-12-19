@@ -6,6 +6,7 @@ import { apiFetch as fetch } from "../api";
 import { t } from "../i18n";
 import { applyRetryVisible, csrfToken, error, hosts, l4Rules, saving } from "./useState";
 import { load } from "./useRefresh";
+import { refreshConfigStatus } from "./useConfigStatus";
 import {
   advancedOpen,
   composedDomain,
@@ -79,5 +80,7 @@ export async function retryApply() {
     error.value = e instanceof Error ? t(e.message) : t("重新应用失败");
   } finally {
     saving.value = false;
+    // Clear the failed-state banner even when automatic polling is disabled.
+    await refreshConfigStatus();
   }
 }

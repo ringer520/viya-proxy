@@ -6,16 +6,18 @@ import (
 	"time"
 )
 
+// For a reload with no preceding edit. Writers of engine configuration take
+// mu before the change and call applyLocked after committing, so no other
+// revision can enter cleanup or the recovery point while /load is in flight.
 func (a *App) apply(ctx context.Context) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.applyLocked(ctx)
 }
 
-// scheduleApply coalesces bursty configuration changes, notably automatic IP
-// bans, into at most one Caddy validate + load per window. Without it every
-// banned request could fork a Caddy subprocess.
-func (a *App) scheduleApply() {
+// The buffered signal represents all changes not yet picked up by the worker.
+// Manual edits apply synchronously and do not share this throttle.
+func (a *App) scheduleAutoBanApply() {
 	select {
 	case a.applyKick <- struct{}{}:
 	default:
@@ -23,29 +25,29 @@ func (a *App) scheduleApply() {
 }
 
 func (a *App) applyWorker() {
+	a.runAutoBanApplies(a.apply)
+}
+
+func (a *App) runAutoBanApplies(apply func(context.Context) error) {
+	var next time.Time
 	for {
 		select {
 		case <-a.ctx.Done():
 			return
 		case <-a.applyKick:
-			timer := time.NewTimer(500 * time.Millisecond)
-			select {
-			case <-a.ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-			}
-			// Drop pending kicks; the apply below already covers them.
-			select {
-			case <-a.applyKick:
-			default:
-			}
-			ctx, cancel := context.WithTimeout(a.ctx, 20*time.Second)
-			if err := a.apply(ctx); err != nil && a.ctx.Err() == nil {
-				// Bans stay in the database; the next change or restart retries.
-				slog.Warn("deferred Caddy apply failed", "error", err)
-			}
-			cancel()
 		}
+		// Keep the first change during cooldown pending even if no more arrive.
+		// More changes coalesce without moving the deadline.
+		if !waitContext(a.ctx, max(500*time.Millisecond, time.Until(next))) {
+			return
+		}
+		select {
+		case <-a.applyKick:
+		default:
+		}
+		if err := apply(a.ctx); err != nil && a.ctx.Err() == nil {
+			slog.Warn("deferred Caddy apply failed", "error", err)
+		}
+		next = time.Now().Add(15 * time.Second)
 	}
 }

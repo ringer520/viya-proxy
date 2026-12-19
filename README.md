@@ -95,7 +95,7 @@ sudo systemctl restart viya
 
 | 能力 | 说明 |
 | --- | --- |
-| Web 服务 | 反向代理、静态站点、URL 重定向；按 HTTP/HTTPS 监听管理，支持路径匹配、上游调优（含跳过内网自签 TLS 证书校验）、克隆与启停 |
+| Web 服务 | 反向代理、静态站点（含在线文件管理与批量删除）、URL 重定向；按 HTTP/HTTPS 监听管理，支持路径匹配、上游调优（含跳过内网自签 TLS 证书校验）、克隆与启停 |
 | TLS 证书 | 申请与自动续期、进度查看、自定义上传；站点可复用匹配的泛域名证书 |
 | 动态 DNS | A / AAAA / CNAME；跟随网卡或固定地址，定时与手动更新，固定地址失效会报错而非静默替换 |
 | DNS 凭据 | Cloudflare、DNSPod、阿里云等；凭据用独立主密钥加密存储 |
@@ -145,7 +145,7 @@ curl -fsSL https://ghproxy.net/https://raw.githubusercontent.com/ringer520/viya-
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | GH_PROXY=https://gh-proxy.com/ sh
 ```
 
-安装会校验 Release 包的 SHA-256、创建 systemd 服务并设置开机自启。需要 `curl` 或 `wget`、`tar`、`python3`（3.6+）与系统 CA 证书，安装器会尝试用系统包管理器补齐；缺少时会自动切换到可用镜像；下载 Release 包前会先各取 512 KiB 实测速度、按快慢排序选源，若 15 秒内平均速度仍低于 120 KB/s 会立即换下一个源，只有所有路径都这么慢时才退回不限速的长时间下载。普通用户可执行同一命令，安装器会通过 `sudo` 重新运行。
+安装会校验 Release 包的 SHA-256、创建 systemd 服务并设置开机自启。Viya 已支持主程序包（约 7 MB）与精简版 Caddy 引擎（约 17 MB）解耦独立发布：`v0.9.0` 作为过渡版本在压缩包内附带精简版 Caddy 以便旧版（`≤ v0.8.0`）直接网页一键升级；自 `v0.9.1` 起日常发布仅含约 7 MB 面板包，首次安装自动按需下载并校验 Caddy 引擎，后续升级复用本地引擎。需要 `curl` 或 `wget`、`tar`、`python3`（3.6+）与系统 CA 证书，安装器会尝试用系统包管理器补齐；下载前会先各取 512 KiB 实测速度、按快慢排序选源，若 15 秒内平均速度低于 120 KB/s 会立即换源，所有路径都慢时才退回不限速下载。普通用户可执行同一命令，安装器会通过 `sudo` 重新运行。
 
 <details>
 <summary>端口冲突、防火墙与版本固定</summary>
@@ -161,7 +161,15 @@ curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.s
 固定版本安装：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v0.8.0 sh
+curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v0.9.0 sh
+```
+
+也可按需覆盖 Caddy 引擎版本或跳过引擎下载（已有可用 `/opt/viya/bin/caddy` 时）：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | SKIP_CADDY_DOWNLOAD=1 sh
+# 或单独下载/修复 Caddy 引擎
+sudo /opt/viya/bin/viya install-caddy
 ```
 
 环境变量必须放在管道右侧。
@@ -267,10 +275,10 @@ uci commit uhttpd && /etc/init.d/uhttpd restart
 
 ```sh
 wget -O /tmp/viya-install.sh https://raw.githubusercontent.com/ringer520/viya-proxy/main/deploy/install-openwrt.sh
-VERSION=v0.8.0 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
+VERSION=v0.9.0 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
 ```
 
-需要 `curl` 或 `wget`、`tar`、`sha256sum`、`netstat`、UCI 与 HTTPS CA 证书（opkg 系安装 `ca-bundle`，apk 系安装 `ca-certificates`）。`/opt` 必须是持久化目录或已挂载的外部存储，下载解压还需 `/tmp` 约 128 MiB 可用空间。安装器不会自动开放 WAN 端口。小内存路由器建议挂外部存储或改用独立 Linux 主机。
+需要 `curl` 或 `wget`、`tar`、`sha256sum`、`netstat`、UCI 与 HTTPS CA 证书（opkg 系安装 `ca-bundle`，apk 系安装 `ca-certificates`）。`/opt` 必须是持久化目录或已挂载的外部存储，日常面板升级需 `/tmp` 约 48 MiB 可用空间，首次下载 Caddy 引擎需约 96 MiB。安装器不会自动开放 WAN 端口。小内存路由器建议挂外部存储或改用独立 Linux 主机。
 
 OpenWrt 脚本已通过 POSIX Shell 语法检查，尚未做全型号真机验证，需在实际设备确认固件、CPU、存储与网络兼容性。升级前复制数据、密钥与程序到 `/opt/viya/backups/install-*`。
 
@@ -282,7 +290,7 @@ OpenWrt 脚本已通过 POSIX Shell 语法检查，尚未做全型号真机验�
 
 **Linux（systemd）**
 
-1. **方式一：重跑安装脚本（推荐）**——脚本会自动停止服务、备份当前数据库与二进制并就地升级，失败时自动回滚：
+1. **方式一：重跑安装脚本（推荐）**——脚本会自动停止服务、备份当前数据库与二进制并就地升级，失败时自动回滚（`v0.9.0` 为兼容过渡版，旧版 `≤ v0.8.0` 亦可直接在网页「面板设置 → 版本与更新」中一键升级；升至 `v0.9.0` 后，自 `v0.9.1` 起网页升级仅下载约 7 MB 面板包）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | sh
@@ -290,7 +298,7 @@ curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.s
 curl -fsSL https://ghproxy.net/https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | GH_PROXY=https://ghproxy.net/ sh
 ```
 
-2. **方式二：离线 / 手动下载压缩包升级**——从 [Releases](https://github.com/ringer520/viya-proxy/releases) 下载对应架构的安装包（`viya-linux-amd64.tar.gz`、`arm64` 或 `armv7`）和 `sha256sums.txt`，校验后执行内置安装脚本（或直接替换二进制）：
+2. **方式二：离线 / 手动下载压缩包升级**——从 [Releases](https://github.com/ringer520/viya-proxy/releases) 下载对应架构的面板安装包（`viya-linux-amd64.tar.gz`、`arm64` 或 `armv7`）和 `sha256sums.txt`，校验后执行内置安装脚本（机器上已有 `/opt/viya/bin/caddy` 时会直接复用；全新离线机器需同时从对应 `caddy-v*` 引擎 Release 下载 `viya-caddy-linux-<arch>.tar.gz` 并将 `caddy-linux-<arch>` 放进 `viya-linux-<arch>/bin/`）：
 
 ```sh
 sha256sum -c sha256sums.txt --ignore-missing
@@ -298,11 +306,11 @@ tar -xzf viya-linux-amd64.tar.gz
 sudo sh viya-linux-amd64/deploy/install-debian.sh
 ```
 
-> 若仅需手动替换二进制文件（不改动 systemd 单元与脚本），可先停服再覆盖 `/opt/viya/bin/viya` 与 `/opt/viya/bin/caddy`：
+> 若仅需手动替换主程序二进制（不改动 systemd 单元、脚本与已有 Caddy 引擎）：
 > ```sh
 > sudo systemctl stop viya.service
 > sudo install -m 755 viya-linux-amd64/bin/viya-linux-amd64 /opt/viya/bin/viya
-> sudo install -m 755 viya-linux-amd64/bin/caddy-linux-amd64 /opt/viya/bin/caddy
+> # 如需同步更新 Caddy 引擎，可执行：sudo /opt/viya/bin/viya install-caddy
 > sudo systemctl start viya.service
 > ```
 
@@ -314,7 +322,7 @@ docker compose pull && docker compose up -d
 
 **OpenWrt**
 
-重新执行安装命令（或解压对应架构压缩包后运行 `sh viya-linux-<arch>/deploy/install-openwrt.sh`）：
+重新执行安装命令（或解压对应架构压缩包后运行 `sh viya-linux-<arch>/deploy/openwrt/install.sh`）：
 
 ```sh
 wget -qO- https://ghproxy.net/https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | GH_PROXY=https://ghproxy.net/ sh
@@ -368,7 +376,7 @@ pnpm --dir web build
 go build ./cmd/viya
 ```
 
-前端产物输出到 `internal/web/dist/`，该目录由构建生成、不入库。请务必先执行 `pnpm --dir web build`，否则 `go build` 会因 `go:embed` 找不到文件而失败。
+前端产物输出到 `internal/web/dist/`，该目录由构建生成、不入库。请务必先执行 `pnpm --dir web build`，否则 `go build` 会因 `go:embed` 找不到文件而失败。Caddy 引擎可通过 `./viya install-caddy` 自动下载，或在 `build/caddy/` 下使用 `-tags "nobadger,nomysql,nopgx,nobbolt"` 独立编译。
 
 改动后建议跑一遍：
 
@@ -380,7 +388,7 @@ python3 scripts/check_i18n.py
 
 三者都在 CI 的 `checks` 工作流里，漏翻的中文文案或未同步的英文词条会让构建失败。
 
-推送 `v*` 标签会触发 GitHub Actions，构建 amd64 / arm64 / armv7 安装包、SHA-256 文件与多架构 Docker 镜像；版本说明取自 `docs/releases/<tag>.md`。
+推送 `v*` 标签会触发 GitHub Actions，构建 amd64 / arm64 / armv7 面板安装包、SHA-256 文件与多架构 Docker 镜像（版本说明取自 `docs/releases/<tag>.md`）；推送 `caddy-v*` 标签会独立构建并发布精简版 Caddy 引擎包。
 
 ## 卸载
 

@@ -97,6 +97,13 @@ eval 'exec /usr/bin/install '"$args"
         self.assertEqual(self.key,(self.root/'etc/viya/secrets/master.key').read_bytes())
         with sqlite3.connect(self.root/'var/lib/viya/viya.db') as db:self.assertEqual(db.execute('SELECT value FROM panel_settings').fetchone()[0],'original')
         self.assertTrue(list((self.root/'var/backups/viya').glob('installer-*/*.tar.gz')))
+    def test_upgrade_reuses_existing_caddy_when_package_omits_caddy(self):
+        self.seed_upgrade()
+        existing_caddy = (self.root/'opt/viya/bin/caddy').read_bytes()
+        (self.pkg/'bin/caddy-linux-amd64').unlink()
+        result = self.run_install(override=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(existing_caddy, (self.root/'opt/viya/bin/caddy').read_bytes())
     def test_upgrade_health_failure_rolls_back_binary(self):
         self.seed_upgrade();old=(self.root/'opt/viya/bin/viya').read_bytes()
         (self.pkg/'bin/viya-linux-amd64').write_text('#!/bin/sh\n# new candidate\nexit 0\n')
@@ -134,6 +141,15 @@ class InstallScriptMirrorTests(unittest.TestCase):
 
     def test_openwrt_bootstrap_exports_proxy(self):
         self.assertIn('export GH_PROXY', self.text)
+
+    def test_decoupled_caddy_engine_tag_matches_source_of_truth(self):
+        engine_tag = (ROOT / 'build/caddy/ENGINE_VERSION').read_text(encoding='utf-8').strip()
+        self.assertTrue(engine_tag.startswith('caddy-v'))
+        self.assertIn(engine_tag, self.text)
+        openwrt = (ROOT / 'deploy/install-openwrt.sh').read_text(encoding='utf-8')
+        self.assertIn(engine_tag, openwrt)
+        self.assertIn('viya-caddy-linux-$ARCH.tar.gz', self.text)
+        self.assertIn('viya-caddy-linux-$ARCH.tar.gz', openwrt)
 
 
 if __name__=='__main__':unittest.main()

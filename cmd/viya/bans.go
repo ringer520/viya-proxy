@@ -125,20 +125,6 @@ func (a *App) updateBanPolicy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, input)
 }
 
-// scheduleAutoBanApply throttles apply requests triggered by automatic bans so
-// a sustained attack can't degenerate into a fork/reload storm. Manual applies
-// still go straight through scheduleApply.
-func (a *App) scheduleAutoBanApply() {
-	now := time.Now().Unix()
-	last := a.autoBanApplyAt.Load()
-	if now-last < 15 {
-		return
-	}
-	if a.autoBanApplyAt.CompareAndSwap(last, now) {
-		a.scheduleApply()
-	}
-}
-
 func (a *App) watchBanExpiry() {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
@@ -153,28 +139,31 @@ func (a *App) watchBanExpiry() {
 			if next != 0 && (next < 0 || now < next) && !pending {
 				continue
 			}
-			if next == 0 || (next > 0 && now >= next) {
-				// expires_at = 0 marks a permanent ban and must never be reaped.
-				result, err := a.db.ExecContext(a.ctx, `DELETE FROM ip_bans WHERE expires_at>0 AND expires_at<=?`, now)
-				if err == nil {
-					n, _ := result.RowsAffected()
-					pending = pending || n > 0
-				}
-				var nextExpiry int64
-				if a.db.QueryRowContext(a.ctx, `SELECT COALESCE(MIN(expires_at), -1) FROM ip_bans WHERE expires_at>0`).Scan(&nextExpiry) == nil {
-					a.nextBanExpiry.Store(nextExpiry)
-				}
-			}
-			if pending {
-				ctx, cancel := context.WithTimeout(a.ctx, 20*time.Second)
-				err := a.apply(ctx)
-				cancel()
-				if err == nil {
-					pending = false
-				}
+			pending = a.expireBans(pending)
+		}
+	}
+}
+
+func (a *App) expireBans(pending bool) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now, next := time.Now().Unix(), a.nextBanExpiry.Load()
+	if next == 0 || (next > 0 && now >= next) {
+		// expires_at = 0 marks a permanent ban and must never be reaped.
+		result, err := a.db.ExecContext(a.ctx, `DELETE FROM ip_bans WHERE expires_at>0 AND expires_at<=?`, now)
+		if err == nil {
+			n, _ := result.RowsAffected()
+			pending = pending || n > 0
+			var nextExpiry int64
+			if a.db.QueryRowContext(a.ctx, `SELECT COALESCE(MIN(expires_at), -1) FROM ip_bans WHERE expires_at>0`).Scan(&nextExpiry) == nil {
+				a.nextBanExpiry.Store(nextExpiry)
 			}
 		}
 	}
+	if !pending || a.ctx.Err() != nil {
+		return false
+	}
+	return a.applyLocked(a.ctx) != nil
 }
 
 func validateBan(input *IPBan) error {
@@ -209,6 +198,8 @@ func (a *App) saveIPBan(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	var exists int
 	if a.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM proxy_hosts WHERE domain=?`, input.Domain).Scan(&exists) != nil || exists == 0 {
 		fail(w, 400, errors.New("所选站点不存在"))
@@ -271,7 +262,7 @@ func (a *App) saveIPBan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.nextBanExpiry.Store(0)
-	if err = a.apply(r.Context()); err != nil {
+	if err = a.applyLocked(r.Context()); err != nil {
 		writeJSON(w, 502, map[string]any{"id": id, "error": "访问限制已保存但未生效，请重试应用或等待恢复", "saved": true, "applied": false})
 		return
 	}

@@ -35,8 +35,20 @@ case "$(uname -m)" in
 esac
 viya_bin="$ROOT/bin/viya-linux-$ARCH"
 caddy_bin="$ROOT/bin/caddy-linux-$ARCH"
-if [ ! -x "$viya_bin" ] || [ ! -x "$caddy_bin" ]; then
-  echo "The release package does not contain executable binaries for $ARCH." >&2
+caddy_engine_tag="${CADDY_ENGINE_TAG:-}"
+if [ -z "$caddy_engine_tag" ] && [ -s "$ROOT/CADDY_ENGINE_TAG" ]; then
+  caddy_engine_tag=$(tr -d ' \r\n' < "$ROOT/CADDY_ENGINE_TAG")
+fi
+if [ ! -x "$viya_bin" ]; then
+  echo "The release package does not contain an executable Viya binary for $ARCH." >&2
+  exit 1
+fi
+have_caddy_pkg=0
+if [ -x "$caddy_bin" ]; then
+  have_caddy_pkg=1
+elif [ ! -x /opt/viya/bin/caddy ]; then
+  echo "The release package does not contain Caddy for $ARCH and /opt/viya/bin/caddy is not installed." >&2
+  echo "Run the top-level install.sh or 'viya install-caddy' to download the matching Caddy engine." >&2
   exit 1
 fi
 
@@ -420,8 +432,13 @@ rollback_install() {
     if [ "$rollback_ready" -eq 1 ]; then
       echo "Installation failed; restoring the previous Viya binaries and configuration." >&2
       systemctl stop viya.service >/dev/null 2>&1 || true
-      install -o root -g root -m 0755 "$rollback_dir/viya" /opt/viya/bin/viya
-      install -o root -g root -m 0755 "$rollback_dir/caddy" /opt/viya/bin/caddy
+      install -o viya -g viya -m 0755 "$rollback_dir/viya" /opt/viya/bin/viya
+      if [ -f "$rollback_dir/caddy" ]; then
+        install -o viya -g viya -m 0755 "$rollback_dir/caddy" /opt/viya/bin/caddy
+      fi
+      if [ -f "$rollback_dir/.caddy-engine-version" ]; then
+        install -o viya -g viya -m 0644 "$rollback_dir/.caddy-engine-version" /opt/viya/bin/.caddy-engine-version
+      fi
       install -o root -g root -m 0644 "$rollback_dir/viya.service" /etc/systemd/system/viya.service
       if [ -e "$rollback_dir/90-installer-listen.conf" ]; then
         install -d -o root -g root -m 0755 /etc/systemd/system/viya.service.d
@@ -458,7 +475,8 @@ if [ "$viya_upgrade" -eq 1 ]; then
   rollback_dir="/var/backups/viya/installer-$stamp"
   install -d -o root -g root -m 0700 "$rollback_dir"
   cp -a /opt/viya/bin/viya "$rollback_dir/viya"
-  cp -a /opt/viya/bin/caddy "$rollback_dir/caddy"
+  if [ -f /opt/viya/bin/caddy ]; then cp -a /opt/viya/bin/caddy "$rollback_dir/caddy"; fi
+  if [ -f /opt/viya/bin/.caddy-engine-version ]; then cp -a /opt/viya/bin/.caddy-engine-version "$rollback_dir/.caddy-engine-version"; fi
   cp -a /etc/systemd/system/viya.service "$rollback_dir/viya.service"
   if [ -f "$custom_listen_dropin" ]; then cp -a "$custom_listen_dropin" "$rollback_dir/90-installer-listen.conf"; fi
   if [ -s /etc/viya/secrets/master.key ]; then cp -a /etc/viya/secrets/master.key "$rollback_dir/master.key"; fi
@@ -584,7 +602,14 @@ chmod 0600 "$master_key"
 chown -R viya:viya /var/lib/viya
 chmod 0700 /var/lib/viya
 install -o viya -g viya -m 0755 "$viya_bin" /opt/viya/bin/viya
-install -o viya -g viya -m 0755 "$caddy_bin" /opt/viya/bin/caddy
+if [ "$have_caddy_pkg" -eq 1 ]; then
+  install -o viya -g viya -m 0755 "$caddy_bin" /opt/viya/bin/caddy
+  if [ -n "$caddy_engine_tag" ]; then
+    printf '%s\n' "$caddy_engine_tag" > /opt/viya/bin/.caddy-engine-version
+    chown viya:viya /opt/viya/bin/.caddy-engine-version
+    chmod 0644 /opt/viya/bin/.caddy-engine-version
+  fi
+fi
 install -d -o root -g root -m 0755 /opt/viya/scripts
 for helper in backup-linux.sh restore-linux.sh backup_archive.py; do
   install -o root -g root -m 0755 "$ROOT/scripts/$helper" "/opt/viya/scripts/$helper"

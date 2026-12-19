@@ -31,7 +31,7 @@ import { copyText } from "./clipboard";
 // 页面级组件按需加载：首屏只下载当前页面，其余页面在切换时才加载对应 chunk。
 // delay 让极快的加载不闪占位图；timeout 防止慢网络下一直空白。
 const asyncPage = (loader: () => Promise<{ default: Component }>) =>
-  defineAsyncComponent({ loader, loadingComponent: PageLoading, delay: 150, timeout: 20000 });
+  defineAsyncComponent({ loader, loadingComponent: PageLoading, delay: 50, timeout: 20000 });
 const OverviewDashboard = asyncPage(() => import("./components/OverviewDashboard.vue"));
 const ProxySitesPage = asyncPage(() => import("./components/ProxySitesPage.vue"));
 const DnsProvidersPage = asyncPage(() => import("./components/DnsProvidersPage.vue"));
@@ -62,7 +62,7 @@ import {
 import { authenticated, csrfToken, authChecked, setupRequired, panelUsername, panelRole, readOnly, error, saving, applyRetryVisible, online, refreshing, resolveDelete, listSearch, statusFilter, hosts, providers, l4Rules, ddnsRecords, certificates, certExpiring, ipBans, upstreamHealth, networkInterfaces, toastMessage, toastTone, showToast } from "./composables/useState";
 import { loadSection, resetLoadedScopes } from "./composables/useRefresh";
 import { retryApply } from "./composables/useApply";
-import { resetTrafficState, refreshTraffic } from "./composables/useTraffic";
+import { refreshTraffic } from "./composables/useTraffic";
 import {
   managedCertificates,
   openManagedCert,
@@ -173,6 +173,15 @@ function settingsShortcut(event: KeyboardEvent) {
     if (showPanelSettings.value) {
       if (!document.querySelector(".overlay")) panelSettingsDrawer.value?.requestClose();
     } else if (!document.querySelector(".overlay")) void openPanelSettings();
+    return;
+  }
+  if (event.key === "Escape" && !document.querySelector(".overlay")) {
+    const openHelp = document.querySelector<HTMLDetailsElement>("details.workspace-help[open]");
+    if (openHelp) {
+      event.preventDefault();
+      openHelp.open = false;
+      openHelp.querySelector<HTMLElement>("summary")?.focus();
+    }
   }
 }
 async function copyPanelAddress() {
@@ -422,7 +431,6 @@ function clearSessionState() {
   resetHostsState();
   resetListeners();
   resetNetworkState();
-  resetTrafficState();
   resetCertificatesState();
   resetSecurityState();
   authForm.value.password = "";
@@ -444,15 +452,20 @@ function clearSessionState() {
     ? `${t("初始化")} · Viya`
     : `${t("登录")} · Viya`;
 }
+const loggingOut = ref(false);
 async function logout() {
+  if (loggingOut.value) return;
+  loggingOut.value = true;
   try {
-    await fetch("/api/v1/auth/logout", {
+    const r = await fetch("/api/v1/auth/logout", {
       method: "POST",
       headers: { "X-CSRF-Token": csrfToken.value },
     });
+    await r.text().catch(() => {});
   } catch {
     // Even if the server is unreachable, clear the local session.
   } finally {
+    loggingOut.value = false;
     clearSessionState();
   }
 }
@@ -646,9 +659,6 @@ function syncActiveSection() {
       : "overview";
   if (section !== activeSection.value)
     history.replaceState(null, "", `#${activeSection.value}`);
-  // Do not reset the traffic window when leaving the overview: changing the
-  // ref used to fire the 4 traffic aggregation requests on every page switch.
-  // The user's choice stays until they change it on the overview itself.
   document.title = `${currentPage.value.label} · Viya`;
   window.scrollTo({ top: 0, behavior: "instant" });
   // Visiting a page for the first time loads only the data groups it renders.
@@ -672,9 +682,8 @@ function restartTrafficTimer() {
   if (trafficTimer) clearInterval(trafficTimer);
   trafficTimer = setInterval(() => {
     if (!canAutoRefresh()) return;
-    // Traffic charts only exist on these pages; polling them elsewhere was a
-    // steady stream of requests nobody was looking at.
-    if (["overview", "proxy-sites", "layer4"].includes(activeSection.value)) void refreshTraffic();
+    // The traffic store selects the visible page's sources, if any.
+    void refreshTraffic();
     if (viewingLogSite.value) void loadSiteLogs(viewingLogSite.value, true);
     if (viewingLogL4.value) void loadL4Logs(viewingLogL4.value, true);
   }, refreshInterval.value * 1000);
@@ -682,7 +691,7 @@ function restartTrafficTimer() {
 function synchronizeAutoRefresh() {
   documentHidden.value = document.hidden;
   if (!canAutoRefresh()) return;
-  if (["overview", "proxy-sites", "layer4"].includes(activeSection.value)) void refreshTraffic();
+  void refreshTraffic();
   if (activeSection.value === "ddns") void refreshDDNS();
   if (activeSection.value === "certificates") void refreshManagedCertificates();
 }
@@ -711,16 +720,25 @@ watch(showPanelSettings, (open) => {
   }
 });
 
+const compactViewportMedia = window.matchMedia("(max-width: 760px)");
+const compactViewport = ref(compactViewportMedia.matches || window.innerWidth <= 760);
+function syncCompactViewport() {
+  compactViewport.value = compactViewportMedia.matches || window.innerWidth <= 760;
+}
+
 onMounted(() => {
   if (!visibleNavigationItems.value.some((item) => item.id === landingPage.value))
     landingPage.value = "overview";
   applyPanelSettings();
   syncActiveSection();
+  syncCompactViewport();
   window.addEventListener("hashchange", syncActiveSection);
   window.addEventListener("keydown", settingsShortcut);
+  window.addEventListener("resize", syncCompactViewport);
   window.addEventListener("viya:session-expired", onSessionExpired);
   document.addEventListener("visibilitychange", synchronizeAutoRefresh);
   themeMedia.addEventListener("change", applyPanelSettings);
+  compactViewportMedia.addEventListener("change", syncCompactViewport);
   initializeAuth();
   restartTrafficTimer();
   // Only genuinely live work uses the 2s tick: DDNS refreshes every 6s, the
@@ -744,9 +762,11 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("hashchange", syncActiveSection);
   window.removeEventListener("keydown", settingsShortcut);
+  window.removeEventListener("resize", syncCompactViewport);
   window.removeEventListener("viya:session-expired", onSessionExpired);
   document.removeEventListener("visibilitychange", synchronizeAutoRefresh);
   themeMedia.removeEventListener("change", applyPanelSettings);
+  compactViewportMedia.removeEventListener("change", syncCompactViewport);
   if (trafficTimer) clearInterval(trafficTimer);
   if (certificateProgressTimer) clearInterval(certificateProgressTimer);
   resolveDelete(false);
@@ -781,11 +801,13 @@ onBeforeUnmount(() => {
           autocomplete="username"
           minlength="3"
           maxlength="64"
-          required /></label
-      ><label
-        >{{ t("密码") }}
+          required
+      /></label>
+      <div class="auth-field">
+        <label for="auth-password">{{ t("密码") }}</label>
         <div class="credential-input-wrap">
           <input
+            id="auth-password"
             v-model="authForm.password"
             :autocomplete="setupRequired ? 'new-password' : 'current-password'"
             :type="showAuthPassword ? 'text' : 'password'"
@@ -806,11 +828,12 @@ onBeforeUnmount(() => {
             <Eye v-else :size="15" />
           </button>
         </div>
-      </label
-      ><label v-if="setupRequired"
-        >{{ t("确认密码") }}
+      </div>
+      <div v-if="setupRequired" class="auth-field">
+        <label for="auth-confirm">{{ t("确认密码") }}</label>
         <div class="credential-input-wrap">
           <input
+            id="auth-confirm"
             v-model="authForm.confirm"
             :type="showSetupConfirm ? 'text' : 'password'"
             autocomplete="new-password"
@@ -831,7 +854,7 @@ onBeforeUnmount(() => {
             <Eye v-else :size="15" />
           </button>
         </div>
-      </label>
+      </div>
       <p v-if="capsLockOn" class="auth-hint">{{ t("已开启大写锁定 (Caps Lock)") }}</p>
       <p v-if="setupRequired && authForm.confirm && authForm.password !== authForm.confirm" class="error">{{ t("两次输入的密码不一致") }}</p>
       <p v-if="authNotice" class="auth-notice" role="status">
@@ -898,12 +921,12 @@ onBeforeUnmount(() => {
             :title="t('面板设置（Ctrl / ⌘ + ,）')"
             @click="openPanelSettings"
           >
-            <Settings :size="19" /><span>{{ t("面板设置") }}</span
-            ><kbd aria-hidden="true">,</kbd>
+            <Settings :size="19" /><span>{{ t("面板设置") }}</span>
           </button>
         </div>
         <button
           class="icon-btn"
+          :disabled="loggingOut"
           :title="t('退出登录')"
           :aria-label="t('退出登录')"
           @click="logout"
@@ -955,7 +978,7 @@ onBeforeUnmount(() => {
       :csrf="csrfToken"
       @close="closeSiteFiles"
     />
-    <main id="main-content" tabindex="-1" :aria-busy="refreshing" :class="{ 'overview-workspace': activeSection === 'overview' }">
+    <main id="main-content" tabindex="-1" :aria-busy="refreshing" :class="{ 'overview-workspace': activeSection === 'overview', 'compact-viewport': compactViewport }">
       <div class="workspace-bar">
         <span
           >{{ t("Viya 控制台 /") }} {{ currentPage.group }} /
@@ -1046,13 +1069,11 @@ onBeforeUnmount(() => {
           {{ saving ? t("正在应用…") : t("重新应用到 Caddy") }}
         </button>
       </div>
-      <Transition name="workspace" mode="out-in">
-      <div :key="activeSection" class="workspace-view">
+      <div class="workspace-view">
         <KeepAlive>
-          <component :is="workspaceComponent" v-bind="workspaceProps" />
+          <component :is="workspaceComponent" :key="activeSection" v-bind="workspaceProps" />
         </KeepAlive>
       </div>
-      </Transition>
 
       <footer>Viya <span>·</span> {{ t("本地部署的 Caddy 管理工具") }}</footer>
     </main>

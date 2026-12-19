@@ -23,9 +23,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: "1.27"
-          cache-dependency-path: |
-            go.sum
-            build/caddy/go.sum
+          cache-dependency-path: go.sum
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
@@ -50,48 +48,56 @@ jobs:
           pnpm --dir web install --frozen-lockfile
           pnpm --dir web build
 
-      - name: Build binaries (linux/amd64)
+      - name: Build Viya binaries (linux/amd64, arm64, armv7)
         run: |
           set -eu
+          mkdir -p bin
+          CADDY_TAG="$(tr -d ' \r\n' < build/caddy/ENGINE_VERSION)"
+          LDFLAGS="-s -w -X main.version=${{ github.ref_name }} -X main.buildCommit=${{ github.sha }} -X main.buildTime=$BUILD_TIME -X main.buildSource=${{ github.sha }} -X main.requiredCaddyEngineTag=$CADDY_TAG"
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-            go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=${{ github.ref_name }} -X main.buildCommit=${{ github.sha }} -X main.buildTime=$BUILD_TIME -X main.buildSource=${{ github.sha }}" \
+            go build -trimpath -buildvcs=false -ldflags "$LDFLAGS" \
             -o bin/viya-linux-amd64 ./cmd/viya
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+            go build -trimpath -buildvcs=false -ldflags "$LDFLAGS" \
+            -o bin/viya-linux-arm64 ./cmd/viya
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
+            go build -trimpath -buildvcs=false -ldflags "$LDFLAGS" \
+            -o bin/viya-linux-armv7 ./cmd/viya
+
+      # Transition release (v0.9.0): bundle the trimmed Caddy binary one last
+      # time so <= v0.8.0 installations can web self-update directly to v0.9.0
+      # (whose updater already supports panel-only archives). From v0.9.1 onward
+      # this step is skipped and routine releases ship only the ~7 MB panel.
+      - name: Build trimmed Caddy binaries (v0.9.0 transition bundle)
+        if: github.ref_name == 'v0.9.0'
+        run: |
+          set -eu
+          mkdir -p bin
+          TAGS="nobadger,nomysql,nopgx,nobbolt"
           cd build/caddy
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-            go build -trimpath -buildvcs=false -ldflags "-s -w" \
+            go build -tags "$TAGS" -trimpath -buildvcs=false -ldflags "-s -w" \
             -o ../../bin/caddy-linux-amd64 .
-
-      - name: Build binaries (linux/arm64)
-        run: |
-          set -eu
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-            go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=${{ github.ref_name }} -X main.buildCommit=${{ github.sha }} -X main.buildTime=$BUILD_TIME -X main.buildSource=${{ github.sha }}" \
-            -o bin/viya-linux-arm64 ./cmd/viya
-          cd build/caddy
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-            go build -trimpath -buildvcs=false -ldflags "-s -w" \
+            go build -tags "$TAGS" -trimpath -buildvcs=false -ldflags "-s -w" \
             -o ../../bin/caddy-linux-arm64 .
-
-      - name: Build binaries (linux/armv7)
-        run: |
-          set -eu
           CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
-            go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=${{ github.ref_name }} -X main.buildCommit=${{ github.sha }} -X main.buildTime=$BUILD_TIME -X main.buildSource=${{ github.sha }}" \
-            -o bin/viya-linux-armv7 ./cmd/viya
-          cd build/caddy
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
-            go build -trimpath -buildvcs=false -ldflags "-s -w" \
+            go build -tags "$TAGS" -trimpath -buildvcs=false -ldflags "-s -w" \
             -o ../../bin/caddy-linux-armv7 .
 
       - name: Package release
         run: |
           set -eu
           mkdir -p release
+          CADDY_TAG="$(tr -d ' \r\n' < build/caddy/ENGINE_VERSION)"
           for arch in amd64 arm64 armv7; do
             PKG="viya-linux-$arch"
             mkdir -p "dist/$PKG/bin" "dist/$PKG/deploy/systemd" "dist/$PKG/deploy/openwrt" "dist/$PKG/scripts"
             cp "bin/viya-linux-$arch" "dist/$PKG/bin/"
-            cp "bin/caddy-linux-$arch" "dist/$PKG/bin/"
+            if [ -f "bin/caddy-linux-$arch" ]; then
+              cp "bin/caddy-linux-$arch" "dist/$PKG/bin/"
+            fi
+            printf '%s\n' "$CADDY_TAG" > "dist/$PKG/CADDY_ENGINE_TAG"
             cp deploy/install-debian.sh "dist/$PKG/deploy/"
             cp deploy/systemd/viya.service "dist/$PKG/deploy/systemd/"
             cp deploy/openwrt/viya "dist/$PKG/deploy/openwrt/"
@@ -100,7 +106,7 @@ jobs:
             cp scripts/restore-linux.sh "dist/$PKG/scripts/"
             cp scripts/backup_archive.py "dist/$PKG/scripts/"
             cp README.md LICENSE "dist/$PKG/"
-            tar -czf "release/$PKG.tar.gz" -C dist "$PKG"
+            GZIP=-9 tar -czf "release/$PKG.tar.gz" -C dist "$PKG"
           done
           cd release
           sha256sum *.tar.gz > sha256sums.txt

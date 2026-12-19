@@ -391,7 +391,7 @@ footer span {
     margin: 0;
   }
   main {
-    margin-left: 62px;
+    margin-left: 0;
     padding: 28px 17px;
   }
   .stats {
@@ -466,7 +466,13 @@ footer span {
   margin-top: 8px;
   padding: 11px;
 }
-.auth-screen label input {
+.auth-field {
+  margin: 14px 0;
+}
+.auth-field > label {
+  margin: 0;
+}
+.auth-screen input {
   font-size: 14px;
 }
 .modal select,

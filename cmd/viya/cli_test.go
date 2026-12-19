@@ -20,6 +20,12 @@ func TestParseCLIArgs(t *testing.T) {
 		{[]string{"help"}, cliHelp, false},
 		{[]string{"--help"}, cliHelp, false},
 		{[]string{"-h"}, cliHelp, false},
+		{[]string{"install-caddy"}, cliInstallCaddy, false},
+		{[]string{"install-caddy", "--force"}, cliInstallCaddy, false},
+		{[]string{"install-caddy", "--tag", "caddy-v2.11.7-r1"}, cliInstallCaddy, false},
+		{[]string{"install-caddy", "--tag=caddy-v2.11.7-r1", "-f"}, cliInstallCaddy, false},
+		{[]string{"install-caddy", "--tag"}, cliStart, true},
+		{[]string{"install-caddy", "--unknown"}, cliStart, true},
 		{[]string{"version", "--json"}, cliStart, true},
 		{[]string{"serve"}, cliStart, true},
 		{[]string{"--config", "x"}, cliStart, true},
@@ -40,7 +46,7 @@ func TestPrintVersionIncludesIdentityAndSchema(t *testing.T) {
 	var out bytes.Buffer
 	printVersion(&out)
 	text := out.String()
-	for _, want := range []string{"Viya", version, buildCommit, "schema version", "runtime"} {
+	for _, want := range []string{"Viya", version, buildCommit, "schema version", "caddy engine", requiredCaddyEngineTag, "runtime"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("version output missing %q: %s", want, text)
 		}

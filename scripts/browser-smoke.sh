@@ -7,7 +7,7 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 mkdir -p output/playwright
 go build -o "$stage/viya" ./cmd/viya
-(cd build/caddy && go build -o "$stage/caddy" .)
+(cd build/caddy && go build -tags 'nobadger,nomysql,nopgx,nobbolt' -o "$stage/caddy" .)
 export VIYA_LISTEN=127.0.0.1:18765 VIYA_CADDY_ADMIN=http://127.0.0.1:18766 VIYA_COOKIE_SECURE=false
 export VIYA_DEFAULT_HTTP_PORT=18080 VIYA_DEFAULT_HTTPS_PORT=18443
 export VIYA_DATA_DIR="$stage/data" VIYA_CADDY_BIN="$stage/caddy"

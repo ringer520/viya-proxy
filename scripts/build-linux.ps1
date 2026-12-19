@@ -43,7 +43,7 @@ try {
         try {
             & $go mod download
             if ($LASTEXITCODE -ne 0) { throw 'Caddy plugin dependencies could not be downloaded.' }
-            & $go build -trimpath -buildvcs=false -o (Join-Path $repoRoot 'bin/caddy-linux-amd64') .
+            & $go build -tags 'nobadger,nomysql,nopgx,nobbolt' -trimpath -buildvcs=false -ldflags '-s -w' -o (Join-Path $repoRoot 'bin/caddy-linux-amd64') .
             if ($LASTEXITCODE -ne 0) { throw 'Linux Caddy build failed.' }
         }
         finally { Pop-Location }

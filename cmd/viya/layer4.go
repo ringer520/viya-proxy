@@ -92,6 +92,8 @@ func (a *App) saveLayer4Rule(w http.ResponseWriter, r *http.Request, id int64, c
 		fail(w, 400, err)
 		return
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if v.Enabled {
 		if err := a.checkForwardSocket(r.Context(), id, v); err != nil {
 			fail(w, 409, err)
@@ -138,7 +140,7 @@ func (a *App) saveLayer4Rule(w http.ResponseWriter, r *http.Request, id int64, c
 	if create {
 		id = result
 	}
-	if err := a.apply(r.Context()); err != nil {
+	if err := a.applyLocked(r.Context()); err != nil {
 		writeJSON(w, 502, map[string]any{"id": id, "error": "配置已保存，但尚未生效。请重试应用或使用恢复点恢复。", "saved": true, "applied": false, "code": "configuration_pending"})
 		return
 	}
@@ -249,6 +251,8 @@ func (a *App) deleteLayer4Rule(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("端口转发规则 ID 无效"))
 		return
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	res, err := a.db.ExecContext(r.Context(), `DELETE FROM layer4_rules WHERE id=?`, id)
 	if err != nil {
 		fail(w, 500, errors.New("无法删除规则"))
@@ -259,7 +263,8 @@ func (a *App) deleteLayer4Rule(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, errors.New("端口转发规则不存在"))
 		return
 	}
-	if err := a.apply(r.Context()); err != nil {
+	a.trafficCache.invalidate()
+	if err := a.applyLocked(r.Context()); err != nil {
 		failSavedApplication(w)
 		return
 	}

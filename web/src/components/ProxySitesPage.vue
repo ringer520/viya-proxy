@@ -4,7 +4,7 @@ import { ArrowLeftRight, ArrowRight, Copy, CornerUpRight, ExternalLink, Folder, 
 import {openSiteDetails} from "../composables/useSiteWorkspace";
 import { Activity } from "@lucide/vue";
 import { t } from "../i18n";
-import { onMounted, onUnmounted, ref } from "vue";
+import { onDeactivated, onMounted, onUnmounted, ref } from "vue";
 import type { Host } from "../types";
 import { formatBytes } from "../format";
 import { clearListFilters, hasListFilter, listSearch, readOnly, statusFilter, upstreamHealth } from "../composables/useState";
@@ -37,6 +37,11 @@ function closeMenusOnEscape(event: KeyboardEvent) {
   });
 }
 onMounted(() => { document.addEventListener("pointerdown", closeOutsideMenus); document.addEventListener("keydown", closeMenusOnEscape); });
+onDeactivated(() => {
+  sitePanel.value?.querySelectorAll<HTMLDetailsElement>(".site-more-menu[open]").forEach(menu => {
+    menu.open = false;
+  });
+});
 onUnmounted(() => { document.removeEventListener("pointerdown", closeOutsideMenus); document.removeEventListener("keydown", closeMenusOnEscape); });
 function certificateIssue(host: Host) {
   const source = host.certificate_source;

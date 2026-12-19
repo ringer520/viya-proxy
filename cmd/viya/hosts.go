@@ -128,6 +128,8 @@ func (a *App) createHost(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if err := a.validateHostListener(r.Context(), &h); err != nil {
 		fail(w, 400, err)
 		return
@@ -172,7 +174,7 @@ func (a *App) createHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.ID, _ = res.LastInsertId()
-	if err := a.apply(r.Context()); err != nil {
+	if err := a.applyLocked(r.Context()); err != nil {
 		slog.Error("Caddy proxy-host apply failed; inspect the program logs")
 		failSavedApplication(w)
 		return
@@ -197,6 +199,8 @@ func (a *App) updateHost(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("站点 ID 无效"))
 		return
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if err := a.validateHostListener(r.Context(), &h); err != nil {
 		fail(w, 400, err)
 		return
@@ -266,7 +270,7 @@ func (a *App) updateHost(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, errors.New("该站点已被其他会话修改，请刷新后重新编辑"))
 		return
 	}
-	if err := a.apply(r.Context()); err != nil {
+	if err := a.applyLocked(r.Context()); err != nil {
 		slog.Error("Caddy proxy-host apply failed; inspect the program logs")
 		failSavedApplication(w)
 		return
@@ -282,6 +286,10 @@ func (a *App) deleteHost(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("站点 ID 无效"))
 		return
 	}
+	// A previous /load must finish cleanup and checkpointing before this
+	// transaction publishes its pending_file_deletions entry.
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		fail(w, 500, err)
@@ -370,7 +378,8 @@ func (a *App) deleteHost(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err)
 		return
 	}
-	if err := a.apply(r.Context()); err != nil {
+	a.trafficCache.invalidate()
+	if err := a.applyLocked(r.Context()); err != nil {
 		slog.Error("Caddy proxy-host apply failed; inspect the program logs")
 		failSavedApplication(w)
 		return

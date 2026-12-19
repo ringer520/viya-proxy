@@ -12,7 +12,15 @@ import (
 // in the middle of process startup.
 func (a *App) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"ok": true, "caddy_ready": a.isCaddyReady(), "time": time.Now().UTC()})
+		running := a.caddyPID.Load() > 0
+		adminUp := running && a.caddyAdminUp.Load()
+		writeJSON(w, 200, map[string]any{
+			"ok":                true,
+			"caddy_running":     running,
+			"caddy_admin_ready": adminUp,
+			"caddy_ready":       adminUp && a.isCaddyReady(),
+			"time":              time.Now().UTC(),
+		})
 	})
 	mux.Handle("GET /api/v1/layer4-rules", a.requireAuth(http.HandlerFunc(a.listLayer4Rules)))
 	mux.Handle("POST /api/v1/layer4-rules/check", a.requireAuthUnlocked(http.HandlerFunc(a.checkForwardPort)))

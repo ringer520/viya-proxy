@@ -9,8 +9,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -522,11 +522,6 @@ func TestTrafficDailyCutoffAndTimezoneAlignment(t *testing.T) {
 }
 
 func TestTrafficResponsesAreCachedBriefly(t *testing.T) {
-	oldTTL := trafficCacheTTL
-	trafficCacheTTL = 30 * time.Millisecond
-	defer func() { trafficCacheTTL = oldTTL; trafficCache = sync.Map{} }()
-	trafficCache = sync.Map{}
-
 	a := stabilityApp(t)
 	if err := a.initTraffic(); err != nil {
 		t.Fatal(err)
@@ -551,17 +546,19 @@ func TestTrafficResponsesAreCachedBriefly(t *testing.T) {
 		}
 		return res["1"].Total.Requests
 	}
-	if got := call(); got != 5 {
-		t.Fatalf("initial requests = %d", got)
-	}
-	if _, err := a.db.Exec(`UPDATE traffic_hours SET requests=9 WHERE site_id=1`); err != nil {
-		t.Fatal(err)
-	}
-	if got := call(); got != 5 {
-		t.Fatalf("cache should still hold 5, got %d", got)
-	}
-	time.Sleep(40 * time.Millisecond)
-	if got := call(); got != 9 {
-		t.Fatalf("cache should have expired, got %d", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		if got := call(); got != 5 {
+			t.Fatalf("initial requests = %d", got)
+		}
+		if _, err := a.db.Exec(`UPDATE traffic_hours SET requests=9 WHERE site_id=1`); err != nil {
+			t.Fatal(err)
+		}
+		if got := call(); got != 5 {
+			t.Fatalf("cache should still hold 5, got %d", got)
+		}
+		time.Sleep(trafficCacheTTL)
+		if got := call(); got != 9 {
+			t.Fatalf("cache should have expired, got %d", got)
+		}
+	})
 }

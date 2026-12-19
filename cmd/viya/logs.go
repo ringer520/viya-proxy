@@ -398,6 +398,9 @@ func (a *App) observeAttack(line []byte) bool {
 		return false
 	}
 	a.failCounts[key] = nil
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now = time.Now() // time waiting for a previous reload must not shorten the ban
 	// A manual IP/range rule must retain the administrator's chosen expiry.
 	manualRows, e := a.db.QueryContext(a.ctx, `SELECT ip FROM ip_bans WHERE domain=? AND source='manual' AND (expires_at=0 OR expires_at>?)`, host, now.Unix())
 	if e != nil {
@@ -469,6 +472,8 @@ func (a *App) removeIPBan(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("封禁 ID 无效"))
 		return
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if pending := a.pendingAccessConfirmation(r.Context()); pending != nil {
 		var guarded int64
 		_ = a.db.QueryRowContext(r.Context(), `SELECT ban_id FROM access_rule_guards WHERE id=1`).Scan(&guarded)
@@ -488,7 +493,7 @@ func (a *App) removeIPBan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.nextBanExpiry.Store(0)
-	if e = a.apply(r.Context()); e != nil {
+	if e = a.applyLocked(r.Context()); e != nil {
 		failSavedApplication(w)
 		return
 	}

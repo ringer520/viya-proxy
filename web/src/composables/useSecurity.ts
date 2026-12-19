@@ -3,7 +3,7 @@ import { computed, ref, watch } from "vue";
 import { t, tr } from "../i18n";
 import { emptySitePolicy, type SitePolicy } from "../policy";
 import { csrfToken, readOnly, error as pageError } from "./useState";
-import { load, registerRefreshTask } from "./useRefresh";
+import { load, refreshSignal, registerRefreshTask } from "./useRefresh";
 
 export function normalizeDefault(source?: Partial<SitePolicy>, domain = false): SitePolicy {
   const p = { ...emptySitePolicy(), ...source };
@@ -17,10 +17,12 @@ export const securitySaving = ref(false), securityError = ref(""), securityNotic
 export const securityImpact = ref<{updated:number;independent:number;overridden:number;sites:string[]}|null>(null);
 export const securityPreviewPending = ref(false), securityPreviewError = ref("");
 
-export async function loadSecurityDefaults() {
+export async function loadSecurityDefaults(signal?: AbortSignal) {
   try {
-    const r=await fetch("/api/v1/security-defaults"); if(!r.ok) return false;
-    const d=await r.json();
+    const r = await fetch("/api/v1/security-defaults", signal ? { signal } : undefined);
+    if (!r.ok) return false;
+    const d = await r.json();
+    if (signal?.aborted) return false;
     securityDefaults.value={global:normalizeDefault(d.global),domains:Object.fromEntries(Object.entries(d.domains || {}).map(([key,value])=>[key,normalizeDefault(value as SitePolicy,true)]))};
     return true;
   } catch { return false; }
@@ -40,11 +42,15 @@ export function resolveSecurityPolicy(domain:string, draft?:{domain:string;polic
 export const securityEffective = computed(()=>securityForm.value.mode==="custom"?securityForm.value:securityForm.value.mode==="none"?{...emptySitePolicy(),mode:"none" as const}:resolveSecurityPolicy(securityDialog.value.domain,{domain:securityDialog.value.domain,policy:securityForm.value}).policy);
 export const securityEffectiveSource = computed(()=>resolveSecurityPolicy(securityDialog.value.domain,{domain:securityDialog.value.domain,policy:securityForm.value}).source);
 let securityOpening=0;
+let openingController: AbortController | undefined;
 export async function openSecurityDefaults(domain?:string){
   if(readOnly.value || securitySaving.value)return;
+  openingController?.abort();
+  openingController = new AbortController();
+  const signal = openingController.signal;
   const seq=++securityOpening;
-  const loaded=await loadSecurityDefaults();
-  if(seq!==securityOpening)return;
+  const loaded=await loadSecurityDefaults(signal);
+  if(seq!==securityOpening || signal.aborted)return;
   if(!loaded){pageError.value=t('读取安全策略失败，请刷新后重试。');return;}
   securityError.value="";securityNotice.value="";
   const root=(domain||"").trim().toLowerCase();
@@ -83,6 +89,6 @@ export async function saveSecurityDefaults(){
 }
 export function closeSecurityDialog(){if(securitySaving.value)return;securityDialog.value.open=false;securityError.value="";securityNotice.value=""}
 
-export function resetSecurityState(){clearTimeout(previewTimer);previewRequest?.abort();securityDialog.value={open:false,scope:"global",domain:""};securityDefaults.value={global:normalizeDefault(),domains:{}};securityForm.value=emptySitePolicy();securityImpact.value=null;securityError.value="";securityNotice.value="";securityPreviewError.value="";securityPreviewPending.value=false}
+export function resetSecurityState(){securityOpening++;openingController?.abort();clearTimeout(previewTimer);previewRequest?.abort();securityDialog.value={open:false,scope:"global",domain:""};securityDefaults.value={global:normalizeDefault(),domains:{}};securityForm.value=emptySitePolicy();securityImpact.value=null;securityError.value="";securityNotice.value="";securityPreviewError.value="";securityPreviewPending.value=false}
 
-registerRefreshTask("security-defaults",loadSecurityDefaults,"security");
+registerRefreshTask("security-defaults",()=>loadSecurityDefaults(refreshSignal()),"security");

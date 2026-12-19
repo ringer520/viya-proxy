@@ -127,6 +127,8 @@ func (a *App) createCustomCertificate(w http.ResponseWriter, r *http.Request) {
 	}
 	names := leaf.DNSNames
 	namesJSON, _ := json.Marshal(names)
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	// Write the PEM files before touching the database. If the process dies or
 	// the disk fills up mid-upload, the worst that can happen is a pair of
 	// orphan files — never a database row whose cert_path/key_path are empty,
@@ -180,6 +182,8 @@ func (a *App) deleteCustomCertificate(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("证书 ID 无效"))
 		return
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	var used int
 	if e = a.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM proxy_hosts WHERE custom_certificate_id=?`, id).Scan(&used); e != nil {
 		fail(w, 500, errors.New("无法检查证书引用"))

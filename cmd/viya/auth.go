@@ -259,7 +259,7 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 	if session, ok := r.Context().Value(sessionContextKey{}).(sessionContext); ok {
 		a.recordLoginAudit(r, session.username, auditSuccess, auditReasonLogout)
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 type sessionContextKey struct{}
