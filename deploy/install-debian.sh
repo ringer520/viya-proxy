@@ -85,6 +85,7 @@ caddy_tag_ge() {
 have_caddy_pkg=0
 if [ -x "$caddy_bin" ]; then
   have_caddy_pkg=1
+  installed_caddy_tag=""
   [ ! -r /opt/viya/bin/.caddy-engine-version ] || installed_caddy_tag=$(tr -d ' \r\n' < /opt/viya/bin/.caddy-engine-version 2>/dev/null || true)
   if [ "${CADDY_VERSION_EXPLICIT:-0}" -ne 1 ] && [ -x /opt/viya/bin/caddy ] && [ -n "$installed_caddy_tag" ] && [ -n "$caddy_engine_tag" ]; then
     if ! caddy_tag_ge "$caddy_engine_tag" "$installed_caddy_tag"; then

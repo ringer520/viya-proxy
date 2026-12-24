@@ -435,6 +435,7 @@ fi
 # engine on demand when installing fresh or when a newer engine tag is needed;
 # never downgrade a newer engine installed independently from the panel.
 if [ ! -x "$TASK_TMPDIR/$PKG/bin/caddy-linux-$ARCH" ]; then
+  INSTALLED_CADDY_TAG=""
   [ ! -r /opt/viya/bin/.caddy-engine-version ] || INSTALLED_CADDY_TAG=$(tr -d ' \r\n' < /opt/viya/bin/.caddy-engine-version 2>/dev/null || true)
   SKIP_ENGINE=0
   if [ -x /opt/viya/bin/caddy ]; then
