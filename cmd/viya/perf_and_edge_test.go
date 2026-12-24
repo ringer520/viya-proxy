@@ -408,6 +408,27 @@ func TestEncryptedConfigExportImportEdgeCases(t *testing.T) {
 		return rec
 	}
 
+	// Use unprivileged ephemeral ports so listenerPortAvailable passes on non-root Linux CI.
+	httpPort := freeLoopbackPort(t, "tcp")
+	httpsPort := freeLoopbackPort(t, "tcp")
+	if httpsPort == httpPort {
+		httpsPort = freeLoopbackPort(t, "tcp")
+	}
+	listenersRaw, _ := json.Marshal([]WebListener{
+		{ID: "http-main", Protocol: "http", Port: httpPort},
+		{ID: "https-main", Protocol: "https", Port: httpsPort},
+	})
+	wlReq := httptest.NewRequest(http.MethodPut, "/api/v1/web-listeners", bytes.NewReader(listenersRaw))
+	wlReq.Header.Set("Content-Type", "application/json")
+	wlReq.Header.Set("Origin", "http://example.com")
+	wlReq.Header.Set("X-CSRF-Token", me.CSRFToken)
+	wlReq.AddCookie(cookie)
+	wlRec := httptest.NewRecorder()
+	mux.ServeHTTP(wlRec, wlReq)
+	if wlRec.Code != http.StatusOK {
+		t.Fatalf("saveWebListeners (%d): %s", wlRec.Code, wlRec.Body.String())
+	}
+
 	// Export with valid password.
 	expRec := call("/api/v1/config/export", map[string]any{"password": "ExportPassword123!"})
 	if expRec.Code != http.StatusOK {
