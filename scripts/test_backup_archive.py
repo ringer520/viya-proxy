@@ -90,6 +90,17 @@ class BackupTests(unittest.TestCase):
         verify(self.archive, target)
         self.assertFalse((target / 'data/viya.lock').exists())
 
+    def test_bin_directory_excluded_from_backup(self):
+        bin_dir = self.data / 'bin'
+        bin_dir.mkdir()
+        (bin_dir / 'caddy').write_bytes(b'fake-caddy-binary')
+        (bin_dir / '.caddy-engine-version').write_text('caddy-v2.11.7-r2\n')
+        self.backup()
+        target = self.root / 'restored'
+        verify(self.archive, target)
+        self.assertFalse((target / 'data/bin/caddy').exists())
+        self.assertFalse((target / 'data/bin/.caddy-engine-version').exists())
+
 
 class Python36CompatibilityTests(unittest.TestCase):
     """The installer runs these files with the host's python3.

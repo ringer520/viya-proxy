@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Download, ChevronDown, RefreshCw, Loader2 } from '@lucide/vue'
 import { apiFetch } from '../api'
 import { t } from '../i18n'
+import { shouldFinishVersionWait } from '../utils/updateRecovery'
 const props=defineProps<{role:'admin'|'viewer';csrf:string;blocked:boolean}>()
 const emit=defineEmits<{busy:[value:boolean];reloadReady:[]}>()
 const identity=ref({commit:'',built_at:'',source:'',schema_version:0})
@@ -49,6 +50,7 @@ async function pollProgress(){
 }
 async function waitForVersion(target:string){
   const deadline=Date.now()+120000
+  let versionSeenAt=0
   while(alive&&Date.now()<deadline){
     await new Promise(resolve=>setTimeout(resolve,1500));if(!alive)return false
     try {
@@ -56,7 +58,10 @@ async function waitForVersion(target:string){
       const data=await response.json()
       if(String(data.current)!==target)continue
       const health=await apiFetch('/api/v1/health',{signal:requests.signal});if(!health.ok)continue
-      const status=await health.json();if(status.ok&&status.caddy_ready)return true
+      const status=await health.json()
+      if(!status?.ok)continue
+      if(!versionSeenAt)versionSeenAt=Date.now()
+      if(shouldFinishVersionWait(status,Date.now()-versionSeenAt))return true
     }catch{ /* Keep waiting for the new process and engine. */ }
   }
   return false
@@ -105,7 +110,7 @@ onBeforeUnmount(()=>{alive=false;requests.abort();clearInterval(poll)})
       <div v-if="updating" class="settings-update-progress" role="status"><div><span>{{stage}}</span><b>{{progress}}%</b></div><progress :value="progress" max="100">{{progress}}%</progress></div>
       <p v-if="error" class="settings-alert" role="alert">{{error}}</p><p v-if="message" class="settings-notice success" role="status">{{message}}</p>
       <div v-if="warning" class="settings-notice update-warning" role="status"><span>{{warning}}</span><button type="button" class="icon-btn" :aria-label="t('关闭提示')" @click="rememberWarning('')">×</button></div>
-      <p v-if="docker" class="drawer-field-help">{{t('检测到 Docker 环境：自动更新不可用，请拉取新镜像并重建容器。')}}</p>
+      <p v-if="docker" class="drawer-field-help">{{t('Docker 环境下无法在线更新 Viya 面板主程序，请拉取新镜像重建容器；Caddy 核心仍可在右上角引擎状态中独立更新。')}}</p>
       <p v-else-if="current&&!managed" class="drawer-field-help">{{t('当前环境不支持自动更新，请手动替换二进制。')}}</p>
       <p v-if="available&&role==='viewer'" class="drawer-field-help">{{t('只读账号不能执行更新，请联系管理员。')}}</p>
       <p v-if="available&&blocked" class="drawer-field-help">{{t('请先保存或放弃未保存的修改，再执行更新。')}}</p>

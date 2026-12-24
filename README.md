@@ -95,14 +95,14 @@ sudo systemctl restart viya
 
 | 能力 | 说明 |
 | --- | --- |
-| Web 服务 | 反向代理、静态站点（含在线文件管理与批量删除）、URL 重定向；按 HTTP/HTTPS 监听管理，支持路径匹配、上游调优（含跳过内网自签 TLS 证书校验）、克隆与启停 |
+| Web 服务 | 反向代理、静态站点（含在线文件管理、批量删除与 **SPA 单页应用回退**）、URL 重定向；按 HTTP/HTTPS 监听管理，支持路径匹配、**SSE 流式响应**、上游调优（含跳过内网自签 TLS 证书校验）、克隆与启停 |
 | TLS 证书 | 申请与自动续期、进度查看、自定义上传；站点可复用匹配的泛域名证书 |
 | 动态 DNS | A / AAAA / CNAME；跟随网卡或固定地址，定时与手动更新，固定地址失效会报错而非静默替换 |
 | DNS 凭据 | Cloudflare、DNSPod、阿里云等；凭据用独立主密钥加密存储 |
 | TCP / UDP 转发 | 单协议或双协议规则，与 Web 服务分别统计近 30 天连接与流量 |
-| 访问安全 | IP/CIDR 封禁、访问控制、登录限流、自动封禁、安全响应头 |
-| 运行维护 | 资源监控、访问日志、程序日志、流量趋势（最长 90 天）、加密配置导出与导入、自动恢复点（保留 5 个） |
-| 账户与界面 | 管理员与只读账号、中英文、六套基础主题与三套二次元主题 |
+| 访问安全 | IP/CIDR 封禁、访问控制与防自锁校验、登录限流、自动封禁、安全响应头、**配置变更审计** |
+| 运行维护 | **Caddy 核心独立安装/更新与自动回滚（支持 Docker 持久化）**、低延迟资源监控、访问日志、程序日志、流量趋势（最长 90 天）、加密配置导出与导入、自动恢复点（保留 5 个） |
+| 账号与界面 | 多管理员与只读账号、中英文、六套基础主题与三套二次元主题 |
 
 ## 界面预览
 
@@ -145,7 +145,7 @@ curl -fsSL https://ghproxy.net/https://raw.githubusercontent.com/ringer520/viya-
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | GH_PROXY=https://gh-proxy.com/ sh
 ```
 
-安装会校验 Release 包的 SHA-256、创建 systemd 服务并设置开机自启。Viya 已支持主程序包（约 7 MB）与精简版 Caddy 引擎（约 17 MB）解耦独立发布：`v0.9.0` 作为过渡版本在压缩包内附带精简版 Caddy 以便旧版（`≤ v0.8.0`）直接网页一键升级；自 `v0.9.1` 起日常发布仅含约 7 MB 面板包，首次安装自动按需下载并校验 Caddy 引擎，后续升级复用本地引擎。需要 `curl` 或 `wget`、`tar`、`python3`（3.6+）与系统 CA 证书，安装器会尝试用系统包管理器补齐；下载前会先各取 512 KiB 实测速度、按快慢排序选源，若 15 秒内平均速度低于 120 KB/s 会立即换源，所有路径都慢时才退回不限速下载。普通用户可执行同一命令，安装器会通过 `sudo` 重新运行。
+安装会校验 Release 包的 SHA-256、创建 systemd 服务并设置开机自启。首次安装默认同时安装精简版 Caddy 引擎（约 17 MB），日常面板升级包（约 7 MB）与 Caddy 引擎独立发布。`v0.9.0` 作为过渡版本在压缩包内附带精简版 Caddy 以便旧版（`≤ v0.8.0`）直接网页一键升级；后续常规面板升级仅更新 Viya 主程序，不再重复下载 Caddy。**重跑安装脚本或离线升级时具备不降级保护**：若本机已有更新版本的 Caddy 核心会自动保留，不会被旧包覆盖。Caddy 核心的缺失安装、独立更新与修复统一在面板右上角 **「引擎正常」** 状态按钮中操作（仅重启 Caddy 进程，面板保持在线；新核心启动失败时自动回滚）。需要 `curl` 或 `wget`、`tar`、`python3`（3.6+）与系统 CA 证书，安装器会尝试用系统包管理器补齐；下载前会先各取 512 KiB 实测速度、按快慢排序选源，若 15 秒内平均速度低于 120 KB/s 会立即换源，所有路径都慢时才退回不限速下载。普通用户可执行同一命令，安装器会通过 `sudo` 重新运行。
 
 <details>
 <summary>端口冲突、防火墙与版本固定</summary>
@@ -161,7 +161,7 @@ curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.s
 固定版本安装：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v0.9.0 sh
+curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v0.10.0 sh
 ```
 
 也可按需覆盖 Caddy 引擎版本或跳过引擎下载（已有可用 `/opt/viya/bin/caddy` 时）：
@@ -185,7 +185,7 @@ sudo journalctl -u viya.service -f
 sudo systemctl restart viya.service
 ```
 
-systemd 安装可在「面板设置」中检查并执行自更新；Docker 环境通过拉取新镜像更新。
+systemd 安装可在「面板设置」中检查并执行 Viya 面板自更新（仅替换主程序，不重复下载 Caddy）；Caddy 核心可在右上角 **「引擎正常」** 状态按钮中独立检查更新、安装或修复，也可在终端运行 `sudo /opt/viya/bin/viya install-caddy`。Docker 环境的面板升级通过拉取新镜像完成，但 Caddy 核心支持直接从右上角状态按钮更新。
 
 **只运行一个面板实例。** `VIYA_LISTEN` 的默认值取决于部署方式：直接运行未配置的二进制是 `127.0.0.1:8181`（仅本机）；systemd 安装脚本与 Docker 镜像都设为 `0.0.0.0:8181`（所有网卡），如需收窄可在安装时指定 `VIYA_INSTALL_LISTEN=<局域网IP>:8181`。v0.6.3 起，绑定到具体局域网 IP 时**同一个进程**会额外监听 `127.0.0.1:<端口>`（IPv6 可用时还有 `[::1]`）：本机健康检查、自反代站点与局域网访问指向同一套账号和站点，同时不会把面板暴露到其它网卡。`0.0.0.0` 和回环绑定本身已覆盖本机，不会重复创建监听。
 
@@ -229,7 +229,7 @@ docker compose up -d
 docker compose logs -f viya
 ```
 
-访问 `http://服务器IP:8181`。更新用 `docker compose pull && docker compose up -d`。
+访问 `http://服务器IP:8181`。面板升级用 `docker compose pull && docker compose up -d`。Caddy 核心也可直接在面板右上角 **「引擎正常」** 状态按钮中独立更新（或在容器内执行 `docker exec viya /opt/viya/bin/viya install-caddy`），更新文件持久化保存在 `/var/lib/viya/bin/caddy`（重建容器后保留）；如果以后拉取的新镜像内置了更新版本的 Caddy，将自动优先使用镜像版本。
 
 <details>
 <summary>端口冲突、证书验证与更新注意</summary>
@@ -275,12 +275,12 @@ uci commit uhttpd && /etc/init.d/uhttpd restart
 
 ```sh
 wget -O /tmp/viya-install.sh https://raw.githubusercontent.com/ringer520/viya-proxy/main/deploy/install-openwrt.sh
-VERSION=v0.9.0 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
+VERSION=v0.10.0 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
 ```
 
 需要 `curl` 或 `wget`、`tar`、`sha256sum`、`netstat`、UCI 与 HTTPS CA 证书（opkg 系安装 `ca-bundle`，apk 系安装 `ca-certificates`）。`/opt` 必须是持久化目录或已挂载的外部存储，日常面板升级需 `/tmp` 约 48 MiB 可用空间，首次下载 Caddy 引擎需约 96 MiB。安装器不会自动开放 WAN 端口。小内存路由器建议挂外部存储或改用独立 Linux 主机。
 
-OpenWrt 脚本已通过 POSIX Shell 语法检查，尚未做全型号真机验证，需在实际设备确认固件、CPU、存储与网络兼容性。升级前复制数据、密钥与程序到 `/opt/viya/backups/install-*`。
+OpenWrt 安装器支持离线解压包直接安装（`sh viya-linux-<arch>/deploy/openwrt/install.sh`）、Caddy 核心不降级保护以及 IPv6 监听地址健康探测（`[::1]`）。脚本已在 BusyBox ash 环境下完成模拟验证，但尚未做全型号真机验证，需在实际设备确认固件、CPU、存储与网络兼容性。升级前复制数据、密钥与程序到 `/opt/viya/backups/install-*`。
 
 </details>
 
@@ -290,7 +290,7 @@ OpenWrt 脚本已通过 POSIX Shell 语法检查，尚未做全型号真机验�
 
 **Linux（systemd）**
 
-1. **方式一：重跑安装脚本（推荐）**——脚本会自动停止服务、备份当前数据库与二进制并就地升级，失败时自动回滚（`v0.9.0` 为兼容过渡版，旧版 `≤ v0.8.0` 亦可直接在网页「面板设置 → 版本与更新」中一键升级；升至 `v0.9.0` 后，自 `v0.9.1` 起网页升级仅下载约 7 MB 面板包）：
+1. **方式一：重跑安装脚本（推荐）**——脚本会自动停止服务、备份当前数据库与二进制并就地升级，失败时自动回滚（`v0.9.0` 为兼容过渡版，旧版 `≤ v0.8.0` 亦可直接在网页「面板设置 → 版本与更新」中一键升级；升至 `v0.9.0` 后，自 `v0.10.0` 起网页升级仅下载约 7 MB 面板包）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | sh
@@ -336,7 +336,7 @@ wget -qO- https://ghproxy.net/https://raw.githubusercontent.com/ringer520/viya-p
 sh /opt/viya/scripts/backup-linux.sh
 ```
 
-备份包含一致性 SQLite 副本、托管网站文件、证书与运行数据，默认**不含**主密钥和访问日志。产物在 `/var/backups/viya/`，含文件清单、SHA-256 与主密钥指纹。
+备份包含一致性 SQLite 副本、托管网站文件、证书与运行数据，默认**不含**主密钥、访问日志与 `data/bin/`（持久化的 Caddy 引擎二进制），保持备份包精简且跨架构通用。产物在 `/var/backups/viya/`，含文件清单、SHA-256 与主密钥指纹。
 
 <details>
 <summary>完整迁移、校验、恢复与保留策略</summary>
@@ -382,11 +382,13 @@ go build ./cmd/viya
 
 ```sh
 go test ./...
+VIYA_E2E_CADDY_BIN=/opt/viya/bin/caddy go test -race ./cmd/viya   # 含真实 Caddy 数据面与安全矩阵 E2E
 pnpm --dir web test        # vitest，覆盖按页加载与部分保存重试
+python3 -m unittest discover -s scripts -p "test_*.py"
 python3 scripts/check_i18n.py
 ```
 
-三者都在 CI 的 `checks` 工作流里，漏翻的中文文案或未同步的英文词条会让构建失败。
+此外可使用零依赖的 `scripts/soak_test.py` 对运行中的实例执行并发压测并输出 `p50 / p95 / p99` 延迟统计。前三项均在 CI 的 `checks` 工作流里运行，漏翻的中文文案或未同步的英文词条会让构建失败。
 
 推送 `v*` 标签会触发 GitHub Actions，构建 amd64 / arm64 / armv7 面板安装包、SHA-256 文件与多架构 Docker 镜像（版本说明取自 `docs/releases/<tag>.md`）；推送 `caddy-v*` 标签会独立构建并发布精简版 Caddy 引擎包。
 

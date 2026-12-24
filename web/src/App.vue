@@ -21,6 +21,7 @@ const SiteLogModal = defineAsyncComponent(() => import("./components/SiteLogModa
 const SecurityDefaultsDialog = defineAsyncComponent(() => import("./components/SecurityDefaultsDialog.vue"));
 import DeleteConfirmDialog from "./components/DeleteConfirmDialog.vue";
 import ConfigApplyBar from "./components/ConfigApplyBar.vue";
+import EngineStatusPill from "./components/EngineStatusPill.vue";
 const SiteDetailsDrawer = defineAsyncComponent(() => import("./components/SiteDetailsDrawer.vue"));
 const SiteFormModal = defineAsyncComponent(() => import("./components/SiteFormModal.vue"));
 const ProviderModal = defineAsyncComponent(() => import("./components/ProviderModal.vue"));
@@ -59,7 +60,7 @@ import {
   Settings,
 } from "@lucide/vue";
 
-import { authenticated, csrfToken, authChecked, setupRequired, panelUsername, panelRole, readOnly, error, saving, applyRetryVisible, online, refreshing, resolveDelete, listSearch, statusFilter, hosts, providers, l4Rules, ddnsRecords, certificates, certExpiring, ipBans, upstreamHealth, networkInterfaces, toastMessage, toastTone, showToast } from "./composables/useState";
+import { authenticated, csrfToken, authChecked, setupRequired, panelUsername, panelRole, readOnly, error, saving, applyRetryVisible, online, caddyInstalled, caddyRunning, engineModalOpen, refreshing, resolveDelete, listSearch, statusFilter, hosts, providers, l4Rules, ddnsRecords, certificates, certExpiring, ipBans, upstreamHealth, networkInterfaces, toastMessage, toastTone, showToast } from "./composables/useState";
 import { loadSection, resetLoadedScopes } from "./composables/useRefresh";
 import { retryApply } from "./composables/useApply";
 import { refreshTraffic } from "./composables/useTraffic";
@@ -446,6 +447,9 @@ function clearSessionState() {
   networkInterfaces.value = [];
   managedCertificates.value = [];
   online.value = false;
+  caddyInstalled.value = true;
+  caddyRunning.value = false;
+  engineModalOpen.value = false;
   error.value = "";
   resetLoadedScopes();
   document.title = setupRequired.value
@@ -600,13 +604,12 @@ const currentPage = computed(
 // ---- page instructions ----
 const pageInstructions: Record<string, string[]> = {
   overview: [
-    t("先添加 DNS 凭据，再申请证书或创建 Web 服务。"),
+    t("内网可先直接创建 HTTP 站点；需申请公网 HTTPS 或泛域名证书时，再先添加 DNS 凭据。"),
     t("点击功能卡片进入管理；配置失败时可从最近配置状态查看原因。"),
   ],
   "proxy-sites": [
-    t("站点分三类：反向代理（转发到上游）、静态站点（由 Caddy 直接托管文件，可上传管理）、URL 重定向。"),
     t("先选择 HTTP / HTTPS 监听，再添加域名；已有主域名可直接添加子域名；访问路径留空表示匹配整个域名。"),
-    t("静态站点文件上传后立即对外生效、无需重启；开启目录浏览可公开文件列表。"),
+    t("静态站点支持上传文件并立即生效（无需重启），也可开启 SPA 单页应用回退。"),
     t("点击日志图标查看访问记录；克隆可复用配置；删除前会再次确认。"),
   ],
   layer4: [
@@ -634,8 +637,8 @@ const pageInstructions: Record<string, string[]> = {
   ],
   "access-logs": [
     t("查看代理请求的时间、域名、路径和响应状态；查询参数与凭据已隐藏。"),
-    t("「登录审计」记录每次管理员登录的成败、来源 IP 与客户端，便于事后追溯。"),
-    t("自动刷新可在左下角设置中暂停；手动刷新始终可用。"),
+    t("「登录审计」记录所有账号及异常登录尝试的成败、来源 IP 与客户端，便于事后追溯。"),
+    t("自动刷新可在右上角「面板设置 → 自动刷新」中调整或暂停；手动刷新始终可用。"),
   ],
   "config-history": [
     t("导出配置文件会加密保存业务配置与浏览器偏好，不包含面板账号和密码。"),
@@ -784,14 +787,14 @@ onBeforeUnmount(() => {
         alt="Viya"
       /><span class="eyebrow">{{ t("Viya 管理面板") }}</span>
       <div class="auth-title-row">
-        <h1>{{ setupRequired ? t("创建管理员") : t("管理员登录") }}</h1>
+        <h1>{{ setupRequired ? t("创建管理员") : t("登录 Viya") }}</h1>
         <LanguagePicker />
       </div>
       <p class="auth-hint">
         {{
           setupRequired
-            ? t("首次使用请创建唯一管理员账户，密码至少 8 位。")
-            : t("登录以管理代理站点和 Caddy 配置。")
+            ? t("首次使用请创建初始管理员账号，密码至少 8 位。")
+            : t("登录以查看或管理代理服务与 Caddy 配置。")
         }}
       </p>
       <label
@@ -981,15 +984,11 @@ onBeforeUnmount(() => {
     <main id="main-content" tabindex="-1" :aria-busy="refreshing" :class="{ 'overview-workspace': activeSection === 'overview', 'compact-viewport': compactViewport }">
       <div class="workspace-bar">
         <span
-          >{{ t("Viya 控制台 /") }} {{ currentPage.group }} /
-          {{ currentPage.label }}</span
+          >{{ t("Viya 控制台 /") }}
+          <template v-if="currentPage.group && currentPage.group !== currentPage.label">{{ currentPage.group }} / </template>{{ currentPage.label }}</span
         >
         <div class="workspace-bar-actions">
-          <span class="engine-pill"
-            ><i class="dot" :class="{ ok: online }" />{{
-              online ? t("引擎正常") : t("引擎未就绪")
-            }}</span
-          >
+          <EngineStatusPill />
           <a
             class="github-link"
             href="https://github.com/ringer520/viya-proxy"

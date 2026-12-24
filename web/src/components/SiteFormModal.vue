@@ -83,14 +83,13 @@ watch(
 );
 
 const modalEyebrow = computed(() => {
-  const isNew = editingID.value === null;
   switch (form.value.type) {
     case "static":
-      return isNew ? t("新建静态站点") : t("修改静态站点");
+      return t("静态站点");
     case "redirect":
-      return isNew ? t("新建重定向") : t("修改重定向");
+      return t("URL 重定向");
     default:
-      return isNew ? t("新建反代") : t("修改反代");
+      return t("反向代理");
   }
 });
 const modalHeading = computed(() => {
@@ -403,7 +402,7 @@ onBeforeUnmount(() => {
                 placeholder="{http.request.hostport}"
                 autocomplete="off"
                 spellcheck="false"
-              /><small>{{ t("留空保持默认；可填自定义域名（如 app.internal）或 {http.request.hostport}、{http.reverse_proxy.upstream.hostport}") }}</small></label
+              /><small>{{ t("留空默认透传原 Host；需改写时直接填目标域名（如 app.internal），高级占位符支持 {http.request.hostport}。") }}</small></label
             >
             <label v-if="isHTTPSUpstream"
               >{{ t("上游 TLS 证书域名 (SNI)")
@@ -456,9 +455,14 @@ onBeforeUnmount(() => {
             spellcheck="false"
           /><small>{{
             t(
-              "留空自动使用数据目录下的 sites/域名；填写绝对路径可指向服务器上已有的目录（只读服务）。",
+              "留空自动使用托管目录（支持网页上传/管理）；填写绝对路径则以只读方式指向服务器已有目录，不提供网页上传或删除。",
             )
           }}</small></label
+        >
+        <label class="drawer-check-line"
+          ><input v-model="form.spa_fallback" type="checkbox" /><span>{{
+            t("SPA 单页应用回退（未匹配文件时返回 index.html）")
+          }}</span></label
         >
       </template>
       <template v-else>
@@ -679,11 +683,9 @@ onBeforeUnmount(() => {
           {{
             form.type === "static"
               ? t("静态站点")
-              : form.type === "files"
-                ? form.root_path || t("共享目录")
-                : form.type === "redirect"
-                  ? form.redirect_target
-                  : form.upstream
+              : form.type === "redirect"
+                ? form.redirect_target
+                : form.upstream
           }}</small
         >
       </div>

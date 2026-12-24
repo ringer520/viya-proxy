@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -108,8 +109,17 @@ type Layer4Rule struct {
 type App struct {
 	trafficMu      sync.Mutex
 	trafficCache   trafficResponseCache
-	caddyPID       atomic.Int64
-	applyStateMu   sync.RWMutex
+	caddyPID          atomic.Int64
+	caddyMu           sync.Mutex
+	caddyBaseBin      string
+	caddyConfigPath   string
+	caddySupervising  bool
+	caddyReloadCh     chan chan error
+	caddyStopCh       chan chan struct{}
+	caddyReloading    atomic.Bool
+	caddyVersionStr   string
+	caddyEngineTagStr string
+	applyStateMu      sync.RWMutex
 	applyState     ApplyState
 	configMu       sync.RWMutex
 	listenerMu     sync.Mutex
@@ -174,6 +184,29 @@ type certLeafEntry struct {
 var domainRE = regexp.MustCompile(`(?i)^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 var headerNameRE = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+.^_` + "`" + `|~-]+$`)
 
+func defaultCaddyBinPath() string {
+	if explicit := strings.TrimSpace(os.Getenv("VIYA_CADDY_BIN")); explicit != "" {
+		return explicit
+	}
+	cwdCandidate := filepath.Join("bin", "caddy")
+	if caddyBinaryAvailable(cwdCandidate) {
+		if abs, err := filepath.Abs(cwdCandidate); err == nil {
+			return abs
+		}
+		return cwdCandidate
+	}
+	if selfPath, err := os.Executable(); err == nil && selfPath != "" {
+		sibling := filepath.Join(filepath.Dir(selfPath), "caddy")
+		if caddyBinaryAvailable(sibling) {
+			return sibling
+		}
+	}
+	if abs, err := filepath.Abs(cwdCandidate); err == nil {
+		return abs
+	}
+	return cwdCandidate
+}
+
 func main() {
 	// Never treat a stray argument as "start the server". `viya version` used
 	// to launch a full second panel with its own data directory.
@@ -209,7 +242,7 @@ func main() {
 	// with SQLITE_BUSY and run without foreign-key enforcement. They go in the
 	// DSN instead so every connection the pool opens inherits them.
 	dbPath := filepath.ToSlash(filepath.Join(dataDir, "viya.db"))
-	dsn := "file:" + dbPath + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	dsn := "file:" + dbPath + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		slog.Error("open database", "error", err)
@@ -221,6 +254,7 @@ func main() {
 	// locked". Keep writes short: the limit bounds concurrency, it does not
 	// make long transactions safe.
 	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(4)
 	if err := migrateSchema(db); err != nil {
 		slog.Error("database migration failed", "error", err)
 		os.Exit(1)
@@ -251,7 +285,11 @@ func main() {
 		slog.Error("invalid Caddy Admin API address", "error", err)
 		os.Exit(1)
 	}
-	app := &App{db: db, adminURL: adminURL, adminListen: adminListen, caddyBin: env("VIYA_CADDY_BIN", filepath.Join("bin", "caddy")), secureCookies: secureCookies, trustedProxies: trustedProxies, ctx: runCtx, masterKey: masterKey, dataDir: dataDir, failCounts: make(map[string][]time.Time), certProgress: make(map[string]certificateProgress), applyKick: make(chan struct{}, 1)}
+	baseBin := defaultCaddyBinPath()
+	activeBin, activeTag := resolveCaddyBinary(baseBin, dataDir)
+	cleanupStaleEngineTempFiles(dataDir, filepath.Dir(activeBin))
+	app := &App{db: db, adminURL: adminURL, adminListen: adminListen, caddyBin: activeBin, caddyBaseBin: baseBin, caddyReloadCh: make(chan chan error, 1), caddyStopCh: make(chan chan struct{}, 1), caddyEngineTagStr: activeTag, secureCookies: secureCookies, trustedProxies: trustedProxies, ctx: runCtx, masterKey: masterKey, dataDir: dataDir, failCounts: make(map[string][]time.Time), certProgress: make(map[string]certificateProgress), applyKick: make(chan struct{}, 1)}
+	app.refreshCaddyMetadata()
 	app.configureProgramLogging()
 	app.loadApplicationJournal()
 	if err := app.initListenerSites(); err != nil {

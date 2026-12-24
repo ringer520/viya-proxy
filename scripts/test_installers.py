@@ -151,5 +151,78 @@ class InstallScriptMirrorTests(unittest.TestCase):
         self.assertIn('viya-caddy-linux-$ARCH.tar.gz', self.text)
         self.assertIn('viya-caddy-linux-$ARCH.tar.gz', openwrt)
 
+    def test_sudo_forwards_port_and_uses_mirror_fallbacks(self):
+        self.assertIn('VIYA_INSTALL_PORT="${VIYA_INSTALL_PORT:-}"', self.text)
+        self.assertIn('for prefix in "${GH_PROXY:-}" "https://ghfast.top/" "https://ghproxy.net/" "https://gh-proxy.com/" ""; do', self.text)
+        self.assertIn('export GH_PROXY VERSION CADDY_VERSION SKIP_CADDY_DOWNLOAD VIYA_INSTALL_PORT', self.text)
+
+    def test_openwrt_offline_and_ipv6_and_rollback_fixes_present(self):
+        openwrt = (ROOT / 'deploy/install-openwrt.sh').read_text(encoding='utf-8')
+        self.assertIn('Using local extracted package at $SCRIPT_ROOT', openwrt)
+        self.assertIn('Preserving newer installed Caddy engine', openwrt)
+        self.assertIn('rm -f -- /opt/viya/bin/.caddy-engine-version', openwrt)
+        self.assertIn('PROBE_HOST="[$PROBE_HOST]"', openwrt)
+
+    def test_debian_non_downgrade_and_data_dir_fallback_and_rollback_present(self):
+        debian = (ROOT / 'deploy/install-debian.sh').read_text(encoding='utf-8')
+        self.assertIn('/var/lib/viya/bin/caddy', debian)
+        self.assertIn('Preserving newer installed Caddy engine', debian)
+        self.assertIn('rm -f -- /opt/viya/bin/.caddy-engine-version', debian)
+
+
+def _find_posix_sh():
+    found = shutil.which('sh')
+    if found:
+        return found
+    for candidate in (r'C:\Program Files\Git\bin\sh.exe', '/bin/sh', '/usr/bin/sh'):
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+@unittest.skipUnless(_find_posix_sh() is not None, 'POSIX sh required')
+class ShellSimulationTests(unittest.TestCase):
+    """Execute real shell syntax and helper logic using POSIX sh (Linux or Git Bash)."""
+
+    def _run_sh(self, script):
+        sh = _find_posix_sh()
+        return subprocess.run([sh, '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=15)
+
+    def test_all_installer_scripts_pass_sh_n(self):
+        sh = _find_posix_sh()
+        for rel in ('install.sh', 'deploy/install-debian.sh', 'deploy/install-openwrt.sh'):
+            res = subprocess.run([sh, '-n', str(ROOT / rel)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=10)
+            self.assertEqual(res.returncode, 0, f'{rel}: {res.stderr}')
+
+    def test_caddy_tag_ge_comparisons_in_all_scripts(self):
+        for rel in ('install.sh', 'deploy/install-debian.sh', 'deploy/install-openwrt.sh'):
+            text = (ROOT / rel).read_text(encoding='utf-8')
+            start = text.index('caddy_tag_ge()')
+            end = text.index("}'", start) + 2
+            func_src = text[start:end] + '\n}\n'
+            cases = [
+                ('caddy-v2.11.7-r1', 'caddy-v2.11.7-r1', 0),
+                ('caddy-v2.11.7-r2', 'caddy-v2.11.7-r1', 0),
+                ('caddy-v2.11.7-r10', 'caddy-v2.11.7-r2', 0),
+                ('caddy-v2.12.0-r1', 'caddy-v2.11.7-r9', 0),
+                ('caddy-v2.11.7-r1', 'caddy-v2.11.7-r2', 1),
+                ('caddy-v2.11.7-r9', 'caddy-v2.12.0-r1', 1),
+                ('caddy-v2.11.7-r1', '', 0),
+                ('', 'caddy-v2.11.7-r1', 1),
+            ]
+            for a, b, want in cases:
+                with self.subTest(script=rel, a=a, b=b):
+                    res = self._run_sh(f'{func_src}\ncaddy_tag_ge "{a}" "{b}"')
+                    self.assertEqual(res.returncode, want, f'{rel} caddy_tag_ge({a}, {b}) -> rc={res.returncode} err={res.stderr}')
+
+    def test_checksum_awk_handles_star_and_dot_slash(self):
+        snippet = r'''
+printf '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef *./viya-linux-amd64.tar.gz\n' | \
+  awk -v file="viya-linux-amd64.tar.gz" '{ f=$2; sub(/^[*]?(\.\/)?/, "", f); if (f == file) { print $1; exit } }'
+'''
+        res = self._run_sh(snippet)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef')
+
 
 if __name__=='__main__':unittest.main()

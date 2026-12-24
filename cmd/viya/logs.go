@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,7 +58,7 @@ func (a *App) layer4RuleLogs(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, errors.New("转发规则不存在"))
 		return
 	}
-	events, err := readRecentLogFileWhere(filepathJoin(a.dataDir, "l4-access.log"), 600, func(event map[string]any) bool {
+	events, err := readRecentLogFileWhere(filepathJoin(a.dataDir, "l4-access.log"), 50, func(event map[string]any) bool {
 		return caddyLogKind(event) == "layer4" && logEventPort(event["local"]) == port
 	})
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -164,6 +165,9 @@ func caddyLogKind(event map[string]any) string {
 }
 
 func readRecentLogFileWhere(path string, limit int, keep func(map[string]any) bool) ([]map[string]any, error) {
+	if limit <= 0 {
+		return []map[string]any{}, nil
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -173,34 +177,54 @@ func readRecentLogFileWhere(path string, limit int, keep func(map[string]any) bo
 	if err != nil {
 		return nil, err
 	}
+	const maxTailBytes = 2 << 20
 	start := int64(0)
-	if info.Size() > 2<<20 {
-		start = info.Size() - (2 << 20)
-		_, _ = f.Seek(start, io.SeekStart)
+	if info.Size() > maxTailBytes {
+		start = info.Size() - maxTailBytes
+		if _, err := f.Seek(start, io.SeekStart); err != nil {
+			return nil, err
+		}
 	}
-	reader := bufio.NewReader(f)
+	raw, err := io.ReadAll(io.LimitReader(f, maxTailBytes))
+	if err != nil {
+		return nil, err
+	}
 	if start > 0 {
-		_, _ = reader.ReadString('\n')
+		// Seeking into the tail can start mid-line; drop the partial prefix.
+		if idx := bytes.IndexByte(raw, '\n'); idx >= 0 {
+			raw = raw[idx+1:]
+		} else {
+			return []map[string]any{}, nil
+		}
 	}
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 64*1024), 1<<20)
-	ring := make([]map[string]any, 0, limit)
-	for scanner.Scan() {
+	capHint := limit
+	if capHint > 256 {
+		capHint = 256
+	}
+	out := make([]map[string]any, 0, capHint)
+	end := len(raw)
+	for end > 0 && len(out) < limit {
+		idx := bytes.LastIndexByte(raw[:end], '\n')
+		line := bytes.TrimSpace(raw[idx+1 : end])
+		end = idx
+		if len(line) == 0 {
+			continue
+		}
 		var event map[string]any
-		if json.Unmarshal(scanner.Bytes(), &event) != nil {
+		if json.Unmarshal(line, &event) != nil || event == nil {
 			continue
 		}
 		sanitizeAccessEvent(event)
 		if keep != nil && !keep(event) {
 			continue
 		}
-		if len(ring) == limit {
-			copy(ring, ring[1:])
-			ring = ring[:limit-1]
-		}
-		ring = append(ring, event)
+		out = append(out, event)
 	}
-	return ring, scanner.Err()
+	// Reverse to preserve oldest-to-newest chronological order for callers.
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, nil
 }
 // logLine is one complete line plus the absolute file offset where it ends.
 // The SSE stream resumes from that offset, so a client that reconnects in the

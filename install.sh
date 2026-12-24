@@ -215,6 +215,45 @@ EOF
   exit 1
 }
 
+# Return 0 if tag "$1" is >= tag "$2" (e.g. caddy-v2.11.7-r10 >= caddy-v2.11.7-r2).
+caddy_tag_ge() {
+  awk -v a="$1" -v b="$2" '
+    function parse(s, nums,    core, r, n, i, p) {
+      sub(/^caddy-/, "", s); sub(/^v/, "", s)
+      r = 0; core = s
+      if (index(s, "-r") > 0) {
+        r = substr(s, index(s, "-r") + 2)
+        core = substr(s, 1, index(s, "-r") - 1)
+        if (r !~ /^[0-9]+$/) return -1
+      }
+      if (core == "") return -1
+      n = split(core, p, ".")
+      for (i = 1; i <= n; i++) {
+        if (p[i] !~ /^[0-9]+$/) return -1
+        nums[i] = p[i] + 0
+      }
+      nums["len"] = n
+      nums["rev"] = r + 0
+      return 1
+    }
+    BEGIN {
+      if (a == b) exit 0
+      okA = parse(a, nA)
+      okB = parse(b, nB)
+      if (okA < 0 && okB < 0) exit (a >= b ? 0 : 1)
+      if (okA > 0 && okB < 0) exit 0
+      if (okA < 0 && okB > 0) exit 1
+      maxL = (nA["len"] > nB["len"] ? nA["len"] : nB["len"])
+      for (i = 1; i <= maxL; i++) {
+        x = (i <= nA["len"] ? nA[i] : 0)
+        y = (i <= nB["len"] ? nB[i] : 0)
+        if (x > y) exit 0
+        if (x < y) exit 1
+      }
+      exit (nA["rev"] >= nB["rev"] ? 0 : 1)
+    }'
+}
+
 if [ "$(id -u)" -ne 0 ]; then
   if ! command -v sudo >/dev/null 2>&1; then
     echo "Error: this installer needs root privileges. Install sudo or run the command as root." >&2
@@ -226,14 +265,18 @@ if [ "$(id -u)" -ne 0 ]; then
     exec sudo env VERSION="${VERSION:-}" CADDY_VERSION="${CADDY_VERSION:-}" \
       SKIP_CADDY_DOWNLOAD="${SKIP_CADDY_DOWNLOAD:-}" \
       VIYA_INSTALL_LISTEN="${VIYA_INSTALL_LISTEN:-}" \
+      VIYA_INSTALL_PORT="${VIYA_INSTALL_PORT:-}" \
       GH_PROXY="${GH_PROXY:-}" sh "$0"
   fi
   # Piped through `curl | sh`: the script body lives on stdin, so it cannot be
-  # handed to a second shell and has to be fetched again under sudo.
+  # handed to a second shell and has to be fetched again under sudo. Try the
+  # configured GH_PROXY first, then public mirrors and direct GitHub.
   exec sudo env VERSION="${VERSION:-}" CADDY_VERSION="${CADDY_VERSION:-}" \
     SKIP_CADDY_DOWNLOAD="${SKIP_CADDY_DOWNLOAD:-}" \
-    VIYA_INSTALL_LISTEN="${VIYA_INSTALL_LISTEN:-}" GH_PROXY="${GH_PROXY:-}" \
-    sh -c 'set -eu; task=$(mktemp -d); trap "rm -rf \"$task\"" EXIT; if command -v curl >/dev/null 2>&1; then curl -fL --retry 2 --connect-timeout 15 --max-time 120 "${GH_PROXY:-}https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh" -o "$task/install.sh"; else wget -O "$task/install.sh" "${GH_PROXY:-}https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh"; fi; sh "$task/install.sh"'
+    VIYA_INSTALL_LISTEN="${VIYA_INSTALL_LISTEN:-}" \
+    VIYA_INSTALL_PORT="${VIYA_INSTALL_PORT:-}" \
+    GH_PROXY="${GH_PROXY:-}" \
+    sh -c 'set -eu; task=$(mktemp -d); trap "rm -rf \"$task\"" EXIT; raw="https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh"; ok=0; for prefix in "${GH_PROXY:-}" "https://ghfast.top/" "https://ghproxy.net/" "https://gh-proxy.com/" ""; do url="${prefix}${raw}"; if command -v curl >/dev/null 2>&1; then if curl -fL --retry 1 --connect-timeout 8 --max-time 60 "$url" -o "$task/install.sh"; then ok=1; break; fi; else if wget -T 15 -O "$task/install.sh" "$url"; then ok=1; break; fi; fi; done; [ "$ok" -eq 1 ] || { echo "Error: failed to download install.sh under sudo." >&2; exit 1; }; sh "$task/install.sh"'
 fi
 
 if [ "$(uname -s)" != "Linux" ]; then
@@ -246,7 +289,7 @@ if [ -r /etc/openwrt_release ]; then
   probe_mirror
   stage=$(mktemp -d /tmp/viya-bootstrap.XXXXXX)
   trap 'rm -rf "$stage"' EXIT
-  export GH_PROXY
+  export GH_PROXY VERSION CADDY_VERSION SKIP_CADDY_DOWNLOAD VIYA_INSTALL_PORT
   download "${GH_PROXY}https://raw.githubusercontent.com/${REPO}/main/deploy/install-openwrt.sh" "$stage/install.sh" fast
   sh "$stage/install.sh"
   exit $?
@@ -356,7 +399,7 @@ echo "==> Downloading Viya from ${BASE_URL}"
 download "$BASE_URL" "$TASK_TMPDIR/$TARBALL" big
 download "$CHECKSUM_URL" "$TASK_TMPDIR/sha256sums.txt" fast
 
-EXPECTED=$(awk -v file="$TARBALL" '$2 == file { print $1; exit }' "$TASK_TMPDIR/sha256sums.txt")
+EXPECTED=$(awk -v file="$TARBALL" '{ f=$2; sub(/^[*]?(\.\/)?/, "", f); if (f == file) { print $1; exit } }' "$TASK_TMPDIR/sha256sums.txt")
 if [ "${#EXPECTED}" -ne 64 ]; then
   echo "Error: no valid SHA-256 entry found for $TARBALL." >&2
   exit 1
@@ -379,17 +422,31 @@ if [ ! -f "$TASK_TMPDIR/$PKG/deploy/install-debian.sh" ] || [ ! -x "$TASK_TMPDIR
   exit 1
 fi
 
+CADDY_VERSION_EXPLICIT=0
 CADDY_ENGINE_TAG="${CADDY_VERSION:-}"
-if [ -z "$CADDY_ENGINE_TAG" ] && [ -s "$TASK_TMPDIR/$PKG/CADDY_ENGINE_TAG" ]; then
+if [ -n "$CADDY_ENGINE_TAG" ]; then
+  CADDY_VERSION_EXPLICIT=1
+elif [ -s "$TASK_TMPDIR/$PKG/CADDY_ENGINE_TAG" ]; then
   CADDY_ENGINE_TAG=$(tr -d ' \r\n' < "$TASK_TMPDIR/$PKG/CADDY_ENGINE_TAG")
 fi
 [ -n "$CADDY_ENGINE_TAG" ] || CADDY_ENGINE_TAG="caddy-v2.11.7-r1"
 
 # Viya releases ship only the panel (~7 MB). Download the decoupled Caddy
-# engine on demand when installing fresh or when the engine tag changes.
+# engine on demand when installing fresh or when a newer engine tag is needed;
+# never downgrade a newer engine installed independently from the panel.
 if [ ! -x "$TASK_TMPDIR/$PKG/bin/caddy-linux-$ARCH" ]; then
-  INSTALLED_CADDY_TAG=$(tr -d ' \r\n' < /opt/viya/bin/.caddy-engine-version 2>/dev/null || true)
-  if [ -x /opt/viya/bin/caddy ] && { [ "${SKIP_CADDY_DOWNLOAD:-0}" = "1" ] || [ "$INSTALLED_CADDY_TAG" = "$CADDY_ENGINE_TAG" ]; }; then
+  [ ! -r /opt/viya/bin/.caddy-engine-version ] || INSTALLED_CADDY_TAG=$(tr -d ' \r\n' < /opt/viya/bin/.caddy-engine-version 2>/dev/null || true)
+  SKIP_ENGINE=0
+  if [ -x /opt/viya/bin/caddy ]; then
+    if [ "${SKIP_CADDY_DOWNLOAD:-0}" = "1" ]; then
+      SKIP_ENGINE=1
+    elif [ "$CADDY_VERSION_EXPLICIT" -eq 1 ]; then
+      [ "$INSTALLED_CADDY_TAG" = "$CADDY_ENGINE_TAG" ] && SKIP_ENGINE=1
+    elif [ -n "$INSTALLED_CADDY_TAG" ] && caddy_tag_ge "$INSTALLED_CADDY_TAG" "$CADDY_ENGINE_TAG"; then
+      SKIP_ENGINE=1
+    fi
+  fi
+  if [ "$SKIP_ENGINE" -eq 1 ]; then
     echo "==> Reusing installed Caddy engine (${INSTALLED_CADDY_TAG:-existing}); skipping engine download."
   else
     CADDY_TARBALL="viya-caddy-linux-$ARCH.tar.gz"
@@ -397,7 +454,7 @@ if [ ! -x "$TASK_TMPDIR/$PKG/bin/caddy-linux-$ARCH" ]; then
     echo "==> Downloading Caddy engine (${CADDY_ENGINE_TAG}) from ${CADDY_RELEASE_URL}/${CADDY_TARBALL}"
     download "${CADDY_RELEASE_URL}/${CADDY_TARBALL}" "$TASK_TMPDIR/$CADDY_TARBALL" big
     download "${CADDY_RELEASE_URL}/sha256sums.txt" "$TASK_TMPDIR/caddy-sha256sums.txt" fast
-    CADDY_EXPECTED=$(awk -v file="$CADDY_TARBALL" '$2 == file { print $1; exit }' "$TASK_TMPDIR/caddy-sha256sums.txt")
+    CADDY_EXPECTED=$(awk -v file="$CADDY_TARBALL" '{ f=$2; sub(/^[*]?(\.\/)?/, "", f); if (f == file) { print $1; exit } }' "$TASK_TMPDIR/caddy-sha256sums.txt")
     if [ "${#CADDY_EXPECTED}" -ne 64 ]; then
       echo "Error: no valid SHA-256 entry found for $CADDY_TARBALL." >&2
       exit 1
@@ -426,7 +483,7 @@ if [ ! -x "$TASK_TMPDIR/$PKG/bin/caddy-linux-$ARCH" ]; then
 fi
 
 echo "==> Installing"
-CADDY_ENGINE_TAG="$CADDY_ENGINE_TAG" sh "$TASK_TMPDIR/$PKG/deploy/install-debian.sh"
+CADDY_ENGINE_TAG="$CADDY_ENGINE_TAG" CADDY_VERSION_EXPLICIT="$CADDY_VERSION_EXPLICIT" sh "$TASK_TMPDIR/$PKG/deploy/install-debian.sh"
 
 echo
 echo "==> Viya installed successfully."

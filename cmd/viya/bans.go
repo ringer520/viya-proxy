@@ -246,7 +246,11 @@ func (a *App) saveIPBan(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		fail(w, 409, errors.New("相同站点和 IP 的规则已存在，请编辑已有记录"))
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			fail(w, 409, errors.New("相同站点和 IP 的规则已存在，请编辑已有记录"))
+		} else {
+			fail(w, 500, errors.New("保存封禁规则失败"))
+		}
 		return
 	}
 	if panel {

@@ -46,7 +46,11 @@ func (a *App) recordConfigAudit(ctx context.Context, actor, method, path string,
 	if !ok {
 		return
 	}
-	_, err := a.db.ExecContext(ctx,
+	// Detach from client cancellation so completed mutations that restart the
+	// reverse proxy (e.g., Caddy engine swaps) still record their audit entry.
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_, err := a.db.ExecContext(auditCtx,
 		`INSERT INTO config_audit(username,method,path,summary,status,request_id,created_at) VALUES(?,?,?,?,?,?,?)`,
 		clipText(strings.TrimSpace(actor), 64), method, clipText(path, 200),
 		clipText(op.Summary, 200), status, requestIDFrom(ctx), time.Now().Unix())

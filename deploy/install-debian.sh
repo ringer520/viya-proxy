@@ -43,10 +43,56 @@ if [ ! -x "$viya_bin" ]; then
   echo "The release package does not contain an executable Viya binary for $ARCH." >&2
   exit 1
 fi
+# Return 0 if tag "$1" is >= tag "$2" (e.g. caddy-v2.11.7-r10 >= caddy-v2.11.7-r2).
+caddy_tag_ge() {
+  awk -v a="$1" -v b="$2" '
+    function parse(s, nums,    core, r, n, i, p) {
+      sub(/^caddy-/, "", s); sub(/^v/, "", s)
+      r = 0; core = s
+      if (index(s, "-r") > 0) {
+        r = substr(s, index(s, "-r") + 2)
+        core = substr(s, 1, index(s, "-r") - 1)
+        if (r !~ /^[0-9]+$/) return -1
+      }
+      if (core == "") return -1
+      n = split(core, p, ".")
+      for (i = 1; i <= n; i++) {
+        if (p[i] !~ /^[0-9]+$/) return -1
+        nums[i] = p[i] + 0
+      }
+      nums["len"] = n
+      nums["rev"] = r + 0
+      return 1
+    }
+    BEGIN {
+      if (a == b) exit 0
+      okA = parse(a, nA)
+      okB = parse(b, nB)
+      if (okA < 0 && okB < 0) exit (a >= b ? 0 : 1)
+      if (okA > 0 && okB < 0) exit 0
+      if (okA < 0 && okB > 0) exit 1
+      maxL = (nA["len"] > nB["len"] ? nA["len"] : nB["len"])
+      for (i = 1; i <= maxL; i++) {
+        x = (i <= nA["len"] ? nA[i] : 0)
+        y = (i <= nB["len"] ? nB[i] : 0)
+        if (x > y) exit 0
+        if (x < y) exit 1
+      }
+      exit (nA["rev"] >= nB["rev"] ? 0 : 1)
+    }'
+}
+
 have_caddy_pkg=0
 if [ -x "$caddy_bin" ]; then
   have_caddy_pkg=1
-elif [ ! -x /opt/viya/bin/caddy ]; then
+  [ ! -r /opt/viya/bin/.caddy-engine-version ] || installed_caddy_tag=$(tr -d ' \r\n' < /opt/viya/bin/.caddy-engine-version 2>/dev/null || true)
+  if [ "${CADDY_VERSION_EXPLICIT:-0}" -ne 1 ] && [ -x /opt/viya/bin/caddy ] && [ -n "$installed_caddy_tag" ] && [ -n "$caddy_engine_tag" ]; then
+    if ! caddy_tag_ge "$caddy_engine_tag" "$installed_caddy_tag"; then
+      echo "==> Preserving newer installed Caddy engine ($installed_caddy_tag > $caddy_engine_tag)."
+      have_caddy_pkg=0
+    fi
+  fi
+elif [ ! -x /opt/viya/bin/caddy ] && [ ! -x /var/lib/viya/bin/caddy ]; then
   echo "The release package does not contain Caddy for $ARCH and /opt/viya/bin/caddy is not installed." >&2
   echo "Run the top-level install.sh or 'viya install-caddy' to download the matching Caddy engine." >&2
   exit 1
@@ -438,6 +484,8 @@ rollback_install() {
       fi
       if [ -f "$rollback_dir/.caddy-engine-version" ]; then
         install -o viya -g viya -m 0644 "$rollback_dir/.caddy-engine-version" /opt/viya/bin/.caddy-engine-version
+      else
+        rm -f -- /opt/viya/bin/.caddy-engine-version
       fi
       install -o root -g root -m 0644 "$rollback_dir/viya.service" /etc/systemd/system/viya.service
       if [ -e "$rollback_dir/90-installer-listen.conf" ]; then

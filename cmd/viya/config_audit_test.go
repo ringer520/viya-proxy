@@ -70,3 +70,17 @@ func TestListConfigAuditFiltersByText(t *testing.T) {
 		t.Fatalf("text filter did not exclude unrelated rows: %+v", entries)
 	}
 }
+
+func TestRecordConfigAuditSurvivesCanceledRequestContext(t *testing.T) {
+	a := stabilityApp(t)
+	ctx, cancel := context.WithCancel(auditContext())
+	cancel()
+	a.recordConfigAudit(ctx, "admin", "POST", "/api/v1/caddy/engine/update", http.StatusOK)
+	var count int
+	if err := a.db.QueryRow(`SELECT COUNT(*) FROM config_audit WHERE path = '/api/v1/caddy/engine/update'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("recorded %d audit rows for canceled request context, want 1", count)
+	}
+}

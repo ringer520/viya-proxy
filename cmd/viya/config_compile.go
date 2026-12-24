@@ -239,6 +239,33 @@ func (a *App) compileConfig(ctx context.Context) ([]byte, error) {
 					rootMatcher["path"] = []string{host.Path, host.Path + "/*"}
 				}
 				hostRoutes = append(hostRoutes, map[string]any{"match": []any{rootMatcher}, "handle": []any{map[string]any{"handler": "vars", "root": host.RootPath}}})
+				if host.SpaFallback {
+					fallbackFile := "/index.html"
+					if host.Path != "" && !host.StripPrefix {
+						fallbackFile = strings.TrimRight(host.Path, "/") + "/index.html"
+					}
+					handlers = append(handlers, map[string]any{
+						"handler": "subroute",
+						"routes": []any{
+							map[string]any{
+								"match": []any{
+									map[string]any{
+										"file": map[string]any{
+											"root":      host.RootPath,
+											"try_files": []any{"{http.request.uri.path}", fallbackFile},
+										},
+									},
+								},
+								"handle": []any{
+									map[string]any{
+										"handler": "rewrite",
+										"uri":     "{http.matchers.file.relative}",
+									},
+								},
+							},
+						},
+					})
+				}
 				fileServer := map[string]any{"handler": "file_server", "root": host.RootPath}
 				if host.Browse {
 					// Empty object = default directory listing template.

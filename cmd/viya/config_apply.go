@@ -16,6 +16,18 @@ func (a *App) applyLocked(ctx context.Context) (result error) {
 	// Once a mutation is saved, finish or recover independently of the browser.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer cancel()
+	// Wait briefly when an engine hot-swap is restarting the Caddy process so
+	// concurrent saves or auto-ban applies do not fail against a closed Admin API.
+	// superviseCaddy clears caddyReloading before calling reconcileCaddy(), so
+	// this wait cannot deadlock with a.mu.
+	if a.caddyReloading.Load() {
+		waitDeadline := time.Now().Add(15 * time.Second)
+		for a.caddyReloading.Load() && time.Now().Before(waitDeadline) {
+			if !waitContext(ctx, 50*time.Millisecond) {
+				return ctx.Err()
+			}
+		}
+	}
 	a.setApplyStage("compiling", "正在生成配置")
 	var body []byte
 	defer func() {
@@ -52,7 +64,7 @@ func (a *App) applyLocked(ctx context.Context) (result error) {
 		if err := configFile.Close(); err != nil {
 			return err
 		}
-		validate := exec.CommandContext(ctx, a.caddyBin, "validate", "--config", configFile.Name())
+		validate := exec.CommandContext(ctx, a.getCaddyBin(), "validate", "--config", configFile.Name())
 		if output, err := validate.CombinedOutput(); err != nil {
 			return fmt.Errorf("caddy validate: %s: %w", strings.TrimSpace(string(output)), err)
 		}

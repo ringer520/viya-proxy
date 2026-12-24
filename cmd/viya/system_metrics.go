@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,7 +28,7 @@ const diskAlertPercent = 90
 //go:embed cn-ranges.txt
 var chinaRangesRaw string
 
-func chinaAndPrivateRanges() []string {
+var parsedChinaAndPrivateRanges = sync.OnceValue(func() []string {
 	ranges := []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10"}
 	for _, line := range strings.Split(chinaRangesRaw, "\n") {
 		line = strings.TrimSpace(line)
@@ -36,6 +37,10 @@ func chinaAndPrivateRanges() []string {
 		}
 	}
 	return ranges
+})
+
+func chinaAndPrivateRanges() []string {
+	return slices.Clone(parsedChinaAndPrivateRanges())
 }
 
 var metricsCache struct {
@@ -83,8 +88,10 @@ func storeMetrics(value map[string]any, done chan struct{}) {
 // once and keep it. A failed read is retried on the next sample instead of
 // being latched off, which a sync.Once would do.
 var (
-	hostInfoMu sync.Mutex
-	hostInfo   map[string]any
+	hostInfoMu      sync.Mutex
+	hostInfo        map[string]any
+	cpuSampleMu     sync.Mutex
+	lastCPUSampleAt time.Time
 )
 
 func staticHostInfo() map[string]any {
@@ -116,6 +123,22 @@ func (a *App) systemMetrics(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, value)
 		return
 	}
+	if stale, ok := readMetricsCache(0); ok {
+		if wait, mine := claimMetricsSample(); mine {
+			go func() {
+				var value map[string]any
+				defer func() {
+					if value == nil {
+						value = stale
+					}
+					storeMetrics(value, wait)
+				}()
+				value = a.collectMetrics()
+			}()
+		}
+		writeJSON(w, 200, stale)
+		return
+	}
 	wait, mine := claimMetricsSample()
 	if mine {
 		var value map[string]any
@@ -142,6 +165,27 @@ func (a *App) systemMetrics(w http.ResponseWriter, r *http.Request) {
 	fail(w, http.StatusServiceUnavailable, errors.New("系统指标暂不可用，请稍后重试"))
 }
 
+func sampleCPUPercent(ctx context.Context) ([]float64, error) {
+	cpuSampleMu.Lock()
+	recent := !lastCPUSampleAt.IsZero() && time.Since(lastCPUSampleAt) < 60*time.Second
+	cpuSampleMu.Unlock()
+	if recent {
+		if values, err := cpu.PercentWithContext(ctx, 0, false); err == nil && len(values) > 0 {
+			cpuSampleMu.Lock()
+			lastCPUSampleAt = time.Now()
+			cpuSampleMu.Unlock()
+			return values, nil
+		}
+	}
+	values, err := cpu.PercentWithContext(ctx, 150*time.Millisecond, false)
+	if err == nil && len(values) > 0 {
+		cpuSampleMu.Lock()
+		lastCPUSampleAt = time.Now()
+		cpuSampleMu.Unlock()
+	}
+	return values, err
+}
+
 func (a *App) collectMetrics() map[string]any {
 	baseCtx := a.ctx
 	if baseCtx == nil {
@@ -151,7 +195,7 @@ func (a *App) collectMetrics() map[string]any {
 	defer cancel()
 	result := map[string]any{"sampled_at": time.Now().Unix(), "platform": runtime.GOOS, "cores": runtime.NumCPU()}
 	errs := []string{}
-	values, err := cpu.PercentWithContext(ctx, 300*time.Millisecond, false)
+	values, err := sampleCPUPercent(ctx)
 	if err == nil && len(values) > 0 {
 		result["cpu_percent"] = values[0]
 	} else {

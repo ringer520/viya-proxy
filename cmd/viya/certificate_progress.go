@@ -82,7 +82,13 @@ func (w *caddyLogWriter) writeLine(line string) {
 	w.app.observeCertificateLog(line)
 	var event map[string]any
 	if json.Unmarshal([]byte(line), &event) != nil {
-		slog.Info("Caddy output", "source", "caddy")
+		text := sanitizeProgramText(strings.TrimSpace(line))
+		if len(text) > 512 {
+			text = text[:512] + "...(truncated)"
+		}
+		if text != "" {
+			slog.Info("Caddy output", "source", "caddy", "line", text)
+		}
 		return
 	}
 	level := slog.LevelInfo

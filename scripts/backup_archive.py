@@ -103,6 +103,8 @@ def create(args):
         for base, directories, files in os.walk(root, followlinks=False):
             for name in list(directories):
                 p = Path(base) / name
+                if base == str(root) and name == 'bin':
+                    excluded.append('bin'); directories.remove(name); continue
                 if p.is_symlink(): excluded.append(p.relative_to(root).as_posix()); directories.remove(name)
             for name in files:
                 p = Path(base) / name; rel = p.relative_to(root)

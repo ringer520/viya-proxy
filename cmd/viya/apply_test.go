@@ -140,12 +140,21 @@ func TestAutoBanApplyRetainsTrailingChanges(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		a := &App{ctx: ctx, applyKick: make(chan struct{}, 1)}
+		var mu sync.Mutex
 		var applied []int
-		revision := 1
+		var revision atomic.Int64
+		revision.Store(1)
 		go a.runAutoBanApplies(func(context.Context) error {
-			applied = append(applied, revision)
+			mu.Lock()
+			applied = append(applied, int(revision.Load()))
+			mu.Unlock()
 			return nil
 		})
+		snapshot := func() []int {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(applied)
+		}
 		change := func() {
 			a.scheduleAutoBanApply()
 			synctest.Wait()
@@ -153,27 +162,27 @@ func TestAutoBanApplyRetainsTrailingChanges(t *testing.T) {
 		change()
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
-		revision++
+		revision.Add(1)
 		change()
 		time.Sleep(12 * time.Second)
 		synctest.Wait()
-		if !slices.Equal(applied, []int{1}) {
-			t.Fatalf("unthrottled updates: %v", applied)
+		if got := snapshot(); !slices.Equal(got, []int{1}) {
+			t.Fatalf("unthrottled updates: %v", got)
 		}
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
-		if !slices.Equal(applied, []int{1, 2}) {
-			t.Fatalf("second update needed another trigger: %v", applied)
+		if got := snapshot(); !slices.Equal(got, []int{1, 2}) {
+			t.Fatalf("second update needed another trigger: %v", got)
 		}
 		for i := 0; i < 10; i++ {
-			revision++
+			revision.Add(1)
 			change()
 			time.Sleep(time.Second)
 		}
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if !slices.Equal(applied, []int{1, 2, 12}) {
-			t.Fatalf("burst was not coalesced into its final version: %v", applied)
+		if got := snapshot(); !slices.Equal(got, []int{1, 2, 12}) {
+			t.Fatalf("burst was not coalesced into its final version: %v", got)
 		}
 	})
 }

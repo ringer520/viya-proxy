@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 type cliAction int
@@ -113,14 +114,33 @@ func printVersion(w io.Writer) {
 	fmt.Fprintf(w, "  runtime:        %s %s/%s\n", runtime.Version(), runtime.GOOS, runtime.GOARCH)
 }
 
-func resolveCLICaddyPath() string {
+func resolveCLICaddyPathWithDocker(inDocker bool) string {
+	dataDir := env("VIYA_DATA_DIR", "/var/lib/viya")
 	if explicit := strings.TrimSpace(os.Getenv("VIYA_CADDY_BIN")); explicit != "" {
-		return explicit
+		if !inDocker {
+			return explicit
+		}
+		if absData, err := filepath.Abs(dataDir); err == nil {
+			if absExp, err := filepath.Abs(explicit); err == nil {
+				rel, relErr := filepath.Rel(absData, absExp)
+				if relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					return explicit
+				}
+			}
+		}
+		return dataDirCaddyBin(dataDir)
+	}
+	if inDocker {
+		return dataDirCaddyBin(dataDir)
 	}
 	if selfPath, err := os.Executable(); err == nil && selfPath != "" {
 		return filepath.Join(filepath.Dir(selfPath), "caddy")
 	}
 	return filepath.Join("bin", "caddy")
+}
+
+func resolveCLICaddyPath() string {
+	return resolveCLICaddyPathWithDocker(isDockerized())
 }
 
 // runCLI handles the non-server invocations. It returns true when main must
@@ -140,11 +160,15 @@ func runCLI(args []string) bool {
 		case cliInstallCaddy:
 			tag, force, _ := parseInstallCaddyFlags(args[1:])
 			if tag == "" {
-				tag = requiredCaddyEngineTag
+				if rel, fetchErr := fetchLatestCaddyEngineRelease(true, 8*time.Second); fetchErr == nil && rel != nil && rel.Tag != "" {
+					tag = rel.Tag
+				} else {
+					tag = requiredCaddyEngineTag
+				}
 			}
 			target := resolveCLICaddyPath()
-			if !force && caddyBinaryAvailable(target) && installedCaddyEngineTag(target) == tag {
-				fmt.Fprintf(os.Stdout, "Caddy engine %s is already installed at %s\n", tag, target)
+			if !force && caddyBinaryAvailable(target) && compareCaddyEngineTag(installedCaddyEngineTag(target), tag) >= 0 {
+				fmt.Fprintf(os.Stdout, "Caddy engine %s is already installed at %s\n", installedCaddyEngineTag(target), target)
 				return true
 			}
 			fmt.Fprintf(os.Stdout, "==> Installing Caddy engine (%s) to %s\n", tag, target)
@@ -164,6 +188,7 @@ func runCLI(args []string) bool {
 				os.Exit(1)
 			}
 			fmt.Fprintf(os.Stdout, "==> Caddy engine %s installed at %s\n", tag, target)
+			fmt.Fprintln(os.Stdout, "    Restart a running Viya service (or update from the panel status button) to load the new engine.")
 			return true
 		}
 	}

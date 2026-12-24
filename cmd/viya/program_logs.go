@@ -155,18 +155,23 @@ func (a *App) recentProgramLogs(w http.ResponseWriter, r *http.Request) {
 			raw = nil
 		}
 	}
-	out := []map[string]any{}
-	for _, line := range strings.Split(string(raw), "\n") {
+	capHint := query.Limit
+	if capHint > 256 {
+		capHint = 256
+	}
+	out := make([]map[string]any, 0, capHint)
+	end := len(raw)
+	for end > 0 && len(out) < query.Limit {
+		idx := bytes.LastIndexByte(raw[:end], '\n')
+		line := bytes.TrimSpace(raw[idx+1 : end])
+		end = idx
+		if len(line) == 0 {
+			continue
+		}
 		var v map[string]any
-		if json.Unmarshal([]byte(line), &v) == nil && v != nil && query.matches(v) {
+		if json.Unmarshal(line, &v) == nil && v != nil && query.matches(v) {
 			out = append(out, v)
 		}
-	}
-	if len(out) > query.Limit {
-		out = out[len(out)-query.Limit:]
-	}
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
 	}
 	writeJSON(w, 200, out)
 }

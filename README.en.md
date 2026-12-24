@@ -95,14 +95,14 @@ sudo systemctl restart viya
 
 | Area | What it does |
 | --- | --- |
-| Web services | Reverse proxy, static site (with built-in file manager and batch delete) and URL redirect; managed per HTTP/HTTPS listener with path matching, upstream tuning (including skipping TLS verification for self-signed upstreams), cloning and enable/disable |
+| Web services | Reverse proxy, static site (with built-in file manager, batch delete and **SPA fallback**) and URL redirect; managed per HTTP/HTTPS listener with path matching, **SSE streaming**, upstream tuning (including skipping TLS verification for self-signed upstreams), cloning and enable/disable |
 | TLS certificates | Issuance and auto-renewal, progress, custom upload; sites can reuse a matching wildcard certificate |
 | Dynamic DNS | A / AAAA / CNAME; follow the interface or pin an address, scheduled and manual updates; a pinned address that disappears is reported, not silently replaced |
 | DNS credentials | Cloudflare, DNSPod, Alibaba Cloud and others; encrypted at rest with a separate master key |
 | TCP / UDP forwarding | Single- or dual-protocol rules with 30-day connection and traffic stats, counted separately from web traffic |
-| Access control | IP/CIDR bans, access rules, login throttling, automatic banning, security headers |
-| Operations | Resource monitoring, access and program logs, traffic trends up to 90 days, encrypted config export/import and automatic recovery points (keeps 5) |
-| Accounts and UI | Administrator and read-only accounts, Chinese/English, six base themes plus three anime themes |
+| Access control | IP/CIDR bans, access rules with lockout protection, login throttling, automatic banning, security headers and **config change audit** |
+| Operations | **Standalone Caddy core install/update with automatic rollback (including Docker persistence)**, low-latency resource monitoring, access and program logs, traffic trends up to 90 days, encrypted config export/import and automatic recovery points (keeps 5) |
+| Accounts and UI | Multi-admin and read-only accounts, Chinese/English, six base themes plus three anime themes |
 
 ## Screenshots
 
@@ -145,7 +145,7 @@ curl -fsSL https://ghproxy.net/https://raw.githubusercontent.com/ringer520/viya-
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | GH_PROXY=https://gh-proxy.com/ sh
 ```
 
-The installer verifies release SHA-256 checksums, creates a systemd service and enables it at boot. Viya supports decoupled panel (~7 MB) and trimmed Caddy engine (~17 MB) releases: `v0.9.0` serves as a transition release that still bundles the trimmed Caddy binary so existing `<= v0.8.0` installs can web self-update directly; from `v0.9.1` onward routine releases ship only the ~7 MB panel package, downloading Caddy automatically on fresh installs and reusing it on upgrades. It needs `curl` or `wget`, `tar`, `python3` (3.6+) and system CA certificates, and will try to install missing dependencies with the system package manager. Before fetching large archives the installer samples 512 KiB from every route, orders them by measured throughput, switches source as soon as the average drops below 120 KB/s over 15 seconds, and only falls back to an unthrottled long download when every route is that slow. Running it as a normal user works too: it re-runs itself through `sudo`.
+The installer verifies release SHA-256 checksums, creates a systemd service and enables it at boot. Fresh installs include the trimmed Caddy engine (~17 MB) by default, while routine panel packages (~7 MB) and Caddy engine builds are released independently. `v0.9.0` serves as a transition release that still bundles the trimmed Caddy binary so existing `<= v0.8.0` installs can web self-update directly; subsequent routine panel updates replace only the Viya binary without re-downloading Caddy. **Non-downgrade protection** ensures that re-running the installer or upgrading offline preserves any newer Caddy core already installed. Missing-core installation, standalone Caddy updates, and repairs are managed from the top-right **"Engine healthy"** status pill in the panel (restarting only the Caddy process while the panel stays online, with automatic rollback if startup fails). It needs `curl` or `wget`, `tar`, `python3` (3.6+) and system CA certificates, and will try to install missing dependencies with the system package manager. Before fetching large archives the installer samples 512 KiB from every route, orders them by measured throughput, switches source as soon as the average drops below 120 KB/s over 15 seconds, and only falls back to an unthrottled long download when every route is that slow. Running it as a normal user works too: it re-runs itself through `sudo`.
 
 <details>
 <summary>Port conflicts, firewall and pinning a version</summary>
@@ -161,7 +161,7 @@ With a host firewall enabled, allow the panel TCP port from your LAN as well as 
 Pin a release:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v0.9.0 sh
+curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v0.10.0 sh
 ```
 
 You can also override the Caddy engine tag or skip downloading Caddy when `/opt/viya/bin/caddy` is already installed:
@@ -185,7 +185,7 @@ sudo journalctl -u viya.service -f
 sudo systemctl restart viya.service
 ```
 
-systemd installs can check for and apply updates from panel settings; Docker deployments update by pulling a new image.
+systemd installs can check for and apply Viya panel updates from panel settings (replacing only the panel binary without re-downloading Caddy). The Caddy core can be checked, installed, updated, or repaired independently from the top-right **"Engine healthy"** status pill, or from the terminal via `sudo /opt/viya/bin/viya install-caddy`. Docker deployments upgrade the panel by pulling a new image, while the Caddy core can also be updated directly from the status pill.
 
 **Run only one panel instance.** The `VIYA_LISTEN` default depends on how Viya is deployed: a bare, unconfigured binary uses `127.0.0.1:8181` (loopback only), while the systemd installer and the Docker image both set `0.0.0.0:8181` (all interfaces). Pass `VIYA_INSTALL_LISTEN=<LAN_IP>:8181` at install time for a narrower bind. Since v0.6.3, binding to a concrete LAN IP makes **the same process** also listen on `127.0.0.1:<port>` (and `[::1]` when IPv6 is available). Local health checks, self-proxy sites and LAN clients therefore reach the same accounts and sites, without exposing the panel on any other interface. A wildcard or loopback bind already covers loopback, so no extra listener is created.
 
@@ -229,7 +229,7 @@ docker compose up -d
 docker compose logs -f viya
 ```
 
-Open `http://SERVER_IP:8181`. Update with `docker compose pull && docker compose up -d`.
+Open `http://SERVER_IP:8181`. Upgrade the panel with `docker compose pull && docker compose up -d`. The Caddy core can also be updated directly from the top-right **"Engine healthy"** status pill (or via `docker exec viya /opt/viya/bin/viya install-caddy`); downloaded updates persist at `/var/lib/viya/bin/caddy` across container recreations, and a newer pulled image containing a newer Caddy binary automatically takes precedence.
 
 <details>
 <summary>Port conflicts, certificate validation and update caveats</summary>
@@ -269,12 +269,12 @@ Pin a version and port:
 
 ```sh
 wget -O /tmp/viya-install.sh https://raw.githubusercontent.com/ringer520/viya-proxy/main/deploy/install-openwrt.sh
-VERSION=v0.9.0 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
+VERSION=v0.10.0 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
 ```
 
 Requires `curl` or `wget`, `tar`, `sha256sum`, `netstat`, UCI and HTTPS CA certificates (`ca-bundle` on opkg systems, `ca-certificates` on apk systems). `/opt` must be persistent or an attached external volume; routine panel updates need roughly 48 MiB free in `/tmp`, and initial Caddy engine download needs roughly 96 MiB. The installer never opens WAN ports on its own. On low-memory routers, prefer external storage or a separate Linux host.
 
-The OpenWrt script passes POSIX shell syntax checks but has not been validated on every device; confirm firmware, CPU, storage and networking on the actual hardware. Before upgrading, copy data, keys and the binary to `/opt/viya/backups/install-*`.
+The OpenWrt installer supports offline extracted packages (`sh viya-linux-<arch>/deploy/openwrt/install.sh`), Caddy core non-downgrade protection and IPv6 listen-address health probes (`[::1]`). It has been verified in a BusyBox ash container simulation, but not on every router model; confirm firmware, CPU, storage and networking on the actual hardware. Before upgrading, copy data, keys and the binary to `/opt/viya/backups/install-*`.
 
 </details>
 
@@ -284,7 +284,7 @@ In addition to one-click self-update under **Panel Settings → Version & Update
 
 **Linux (systemd)**
 
-1. **Re-run the installer (recommended)** — stops the service, backs up the current database and binaries, upgrades in place, and rolls back automatically on failure (`v0.9.0` is a transition release so existing `<= v0.8.0` installs can also use one-click web self-update directly; from `v0.9.1` onward web self-update downloads only the ~7 MB panel package):
+1. **Re-run the installer (recommended)** — stops the service, backs up the current database and binaries, upgrades in place, and rolls back automatically on failure (`v0.9.0` is a transition release so existing `<= v0.8.0` installs can also use one-click web self-update directly; from `v0.10.0` onward web self-update downloads only the ~7 MB panel package):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | sh
@@ -330,7 +330,7 @@ The backup tools live in `/opt/viya/scripts/` and need Python 3.6 or newer (stan
 sh /opt/viya/scripts/backup-linux.sh
 ```
 
-A normal backup contains a consistent SQLite copy, hosted site files, certificates and runtime data, but **not** the master key or access logs. Archives land in `/var/backups/viya/` with a manifest, SHA-256 checksums and the key fingerprint.
+A normal backup contains a consistent SQLite copy, hosted site files, certificates and runtime data, but **not** the master key, access logs or `data/bin/` (persisted Caddy engine binaries), keeping archives compact and architecture-independent. Archives land in `/var/backups/viya/` with a manifest, SHA-256 checksums and the key fingerprint.
 
 <details>
 <summary>Full migration, verification, restore and retention</summary>
@@ -376,11 +376,13 @@ Before pushing, run:
 
 ```sh
 go test ./...
+VIYA_E2E_CADDY_BIN=/opt/viya/bin/caddy go test -race ./cmd/viya   # includes real Caddy data-plane and RBAC matrix E2E
 pnpm --dir web test        # vitest; covers lazy loading and partial-save retries
+python3 -m unittest discover -s scripts -p "test_*.py"
 python3 scripts/check_i18n.py
 ```
 
-All three run in the `checks` workflow, so an untranslated Chinese string or a missing English entry fails the build.
+You can also run the zero-dependency `scripts/soak_test.py` driver against a live instance to measure `p50 / p95 / p99` latency under concurrent load. The Go tests, Vitest suite and `check_i18n.py` all run in the `checks` workflow, so an untranslated Chinese string or a missing English entry fails the build.
 
 Pushing a `v*` tag triggers GitHub Actions to build amd64 / arm64 / armv7 panel packages with SHA-256 files plus multi-arch Docker images (release notes come from `docs/releases/<tag>.md`); pushing a `caddy-v*` tag publishes the standalone trimmed Caddy engine packages.
 

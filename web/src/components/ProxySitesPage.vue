@@ -3,7 +3,7 @@ import ServiceTrafficCell from "./ServiceTrafficCell.vue";
 import { ArrowLeftRight, ArrowRight, Copy, CornerUpRight, ExternalLink, Folder, FolderUp, Globe2, MoreHorizontal, Pencil, Plus, ScrollText, Search, ShieldCheck, Trash2 } from "@lucide/vue";
 import {openSiteDetails} from "../composables/useSiteWorkspace";
 import { Activity } from "@lucide/vue";
-import { t } from "../i18n";
+import { t, tr } from "../i18n";
 import { onDeactivated, onMounted, onUnmounted, ref } from "vue";
 import type { Host } from "../types";
 import { formatBytes } from "../format";
@@ -150,7 +150,7 @@ function certificateIssue(host: Host) {
             <div class="site-group-heading">
               <div>
                 <strong>{{ group.domain }}</strong
-                ><span>{{ group.hosts.length }} {{ t("个代理服务") }}</span>
+                ><span>{{ group.hosts.length === 1 ? t("1 个站点") : tr`${group.hosts.length} 个站点` }}</span>
               </div>
               <div class="site-group-actions">
                 <button
@@ -223,16 +223,18 @@ function certificateIssue(host: Host) {
                         empty: hostContentStats[host.id]?.empty ?? true,
                       }"
                       :title="
-                        (hostContentStats[host.id]?.empty ?? true)
-                          ? t('上传网站文件')
-                          : t('管理网站文件')
+                        readOnly
+                          ? t('查看网站文件')
+                          : (hostContentStats[host.id]?.empty ?? true)
+                            ? t('上传网站文件')
+                            : t('管理网站文件')
                       "
                       @click="openSiteFiles(host)"
                     >
                       <FolderUp :size="15" />
                       <template v-if="hostContentStats[host.id]">
                         <template v-if="hostContentStats[host.id].empty">{{
-                          t("空站点 · 点此上传")
+                          readOnly ? t("空站点") : t("空站点 · 点此上传")
                         }}</template>
                         <template v-else>{{
                           hostContentStats[host.id].files +
@@ -241,7 +243,7 @@ function certificateIssue(host: Host) {
                           formatBytes(hostContentStats[host.id].total_size)
                         }}</template>
                       </template>
-                      <template v-else>{{ t("空站点 · 点此上传") }}</template>
+                      <template v-else>{{ readOnly ? t("空站点") : t("空站点 · 点此上传") }}</template>
                     </button>
                     <span class="static-root-path" tabindex="0" :title="host.root_path || t('托管目录')">{{t('托管目录')}}</span>
                   </div>

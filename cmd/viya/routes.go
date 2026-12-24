@@ -16,9 +16,11 @@ func (a *App) registerRoutes(mux *http.ServeMux) {
 		adminUp := running && a.caddyAdminUp.Load()
 		writeJSON(w, 200, map[string]any{
 			"ok":                true,
+			"caddy_installed":   a.caddyInstalled(),
 			"caddy_running":     running,
 			"caddy_admin_ready": adminUp,
 			"caddy_ready":       adminUp && a.isCaddyReady(),
+			"caddy_engine_tag":  a.getCaddyEngineTag(),
 			"time":              time.Now().UTC(),
 		})
 	})
@@ -82,6 +84,9 @@ func (a *App) registerRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/version", a.requireAuth(http.HandlerFunc(a.versionInfoHandler)))
 	mux.Handle("POST /api/v1/version/update", a.requireAuthUnlocked(http.HandlerFunc(a.versionUpdateHandler)))
 	mux.Handle("GET /api/v1/version/update/status", a.requireAuth(http.HandlerFunc(a.versionUpdateProgressHandler)))
+	mux.Handle("GET /api/v1/caddy/engine", a.requireAuth(http.HandlerFunc(a.caddyEngineStatusHandler)))
+	mux.Handle("POST /api/v1/caddy/engine/update", a.requireAuthUnlocked(http.HandlerFunc(a.caddyEngineUpdateHandler)))
+	mux.Handle("GET /api/v1/caddy/engine/update/status", a.requireAuth(http.HandlerFunc(a.caddyEngineUpdateStatusHandler)))
 	mux.HandleFunc("GET /api/v1/auth/status", a.authStatus)
 	mux.HandleFunc("POST /api/v1/auth/setup", a.setupAdmin)
 	mux.HandleFunc("POST /api/v1/auth/login", a.login)

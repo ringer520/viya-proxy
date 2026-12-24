@@ -174,6 +174,7 @@ func (a *App) createHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.ID, _ = res.LastInsertId()
+	h.Version = 1
 	if err := a.applyLocked(r.Context()); err != nil {
 		slog.Error("Caddy proxy-host apply failed; inspect the program logs")
 		failSavedApplication(w)
@@ -277,7 +278,7 @@ func (a *App) updateHost(w http.ResponseWriter, r *http.Request) {
 	}
 	h.BasicAuthPassword = ""
 	h.PasswordHash = ""
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	writeJSON(w, 200, map[string]any{"ok": true, "version": h.Version + 1})
 }
 
 func (a *App) deleteHost(w http.ResponseWriter, r *http.Request) {

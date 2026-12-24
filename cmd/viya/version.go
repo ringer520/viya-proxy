@@ -64,13 +64,35 @@ type versionInfo struct {
 	Error           string `json:"error,omitempty"`
 }
 
+type releaseFlight struct {
+	done chan struct{}
+	rel  *releaseInfo
+	err  error
+}
+
 var (
 	updateCacheMu      sync.Mutex
 	updateRunMu        sync.Mutex
 	updateCacheRelease *releaseInfo
 	updateCacheAt      time.Time
+	updateInFlight     *releaseFlight
 	updateProgressMu   sync.RWMutex
 	updateProgress     = versionUpdateProgress{Stage: "idle", Percent: 0}
+
+	releaseHTTPTransport = &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ResponseHeaderTimeout: 5 * time.Second,
+		IdleConnTimeout:       30 * time.Second,
+		MaxIdleConns:          16,
+		MaxIdleConnsPerHost:   4,
+	}
+	downloadHTTPTransport = &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ResponseHeaderTimeout: 15 * time.Second,
+		IdleConnTimeout:       30 * time.Second,
+		MaxIdleConns:          8,
+		MaxIdleConnsPerHost:   2,
+	}
 )
 
 type versionUpdateProgress struct {
@@ -165,18 +187,40 @@ func canSelfUpdate() bool {
 
 func fetchLatestRelease(ctxTimeout time.Duration) (*releaseInfo, error) {
 	updateCacheMu.Lock()
-	defer updateCacheMu.Unlock()
 	if updateCacheRelease != nil && time.Since(updateCacheAt) < updateCacheTTL {
-		return updateCacheRelease, nil
+		rel := updateCacheRelease
+		updateCacheMu.Unlock()
+		return rel, nil
 	}
+	if flight := updateInFlight; flight != nil {
+		updateCacheMu.Unlock()
+		timer := time.NewTimer(ctxTimeout)
+		defer timer.Stop()
+		select {
+		case <-flight.done:
+			return flight.rel, flight.err
+		case <-timer.C:
+			return nil, errors.New("无法连接 GitHub，请检查服务器网络")
+		}
+	}
+	flight := &releaseFlight{done: make(chan struct{})}
+	updateInFlight = flight
+	updateCacheMu.Unlock()
+
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", updateRepoOwner, updateRepoName)
 	rel, err := fetchLatestReleaseWithFallback(apiURL, latestReleasePageCandidates(), ctxTimeout)
-	if err != nil {
-		return nil, err
+
+	updateCacheMu.Lock()
+	if err == nil && rel != nil {
+		updateCacheRelease = rel
+		updateCacheAt = time.Now()
 	}
-	updateCacheRelease = rel
-	updateCacheAt = time.Now()
-	return rel, nil
+	flight.rel = rel
+	flight.err = err
+	updateInFlight = nil
+	close(flight.done)
+	updateCacheMu.Unlock()
+	return rel, err
 }
 
 func latestReleasePageCandidates() []string {
@@ -236,10 +280,7 @@ func fetchLatestReleaseAPI(ctx context.Context, apiURL string) (*releaseInfo, er
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", updateRepoName)
 	client := &http.Client{
-		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			ResponseHeaderTimeout: 5 * time.Second,
-		},
+		Transport: releaseHTTPTransport,
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -264,10 +305,7 @@ var errReleaseTagFound = errors.New("release tag found")
 func fetchLatestReleaseTagFromPage(ctx context.Context, pageURL string) (string, error) {
 	var foundTag string
 	client := &http.Client{
-		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			ResponseHeaderTimeout: 4 * time.Second,
-		},
+		Transport: releaseHTTPTransport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if tag := extractReleaseTagFromLocation(req.URL.String()); tag != "" {
 				foundTag = tag
@@ -497,10 +535,7 @@ func probeSingleMirror(ctx context.Context, base, asset string) (string, time.Du
 	}
 	req.Header.Set("User-Agent", updateRepoName)
 	client := &http.Client{
-		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			ResponseHeaderTimeout: 3 * time.Second,
-		},
+		Transport: releaseHTTPTransport,
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -738,15 +773,19 @@ func (a *App) downloadAndSwap(tag string) error {
 	if err := replaceExecutableFromFile(selfPath, viyaStage); err != nil {
 		return fmt.Errorf("无法替换主程序：%w", err)
 	}
-	caddyPath := a.caddyBin
+	caddyPath := a.getCaddyBin()
 	if caddyPath == "" {
 		caddyPath = filepath.Join(filepath.Dir(selfPath), "caddy")
 	}
-	// Caddy is decoupled from the Viya archive. Keep the existing local engine
-	// on routine updates; only swap when the archive bundles one (legacy
-	// packages), the binary is missing, or the engine tag changed.
+	// Caddy is decoupled from the Viya archive and managed independently from
+	// the panel's engine status control. Only swap here when a legacy or
+	// transition archive explicitly bundles a Caddy binary, and never downgrade
+	// an already-newer local engine.
 	if caddyStage != "" {
-		if warning := swapEngineBinaryWith(caddyPath, func() error {
+		installed := installedCaddyEngineTag(caddyPath)
+		if caddyEngineTag != "" && installed != "" && compareCaddyEngineTag(installed, caddyEngineTag) > 0 {
+			slog.Info("self-update: skipping bundled Caddy to avoid downgrading newer local engine", "installed", installed, "bundled", caddyEngineTag)
+		} else if warning := swapEngineBinaryWith(caddyPath, func() error {
 			if err := replaceExecutableFromFile(caddyPath, caddyStage); err != nil {
 				return err
 			}
@@ -756,20 +795,7 @@ func (a *App) downloadAndSwap(tag string) error {
 			setVersionUpdateWarning(warning)
 		}
 	} else {
-		wantTag := strings.TrimSpace(caddyEngineTag)
-		if wantTag == "" {
-			wantTag = requiredCaddyEngineTag
-		}
-		if shouldDownloadCaddyEngine(caddyPath, wantTag, requiredCaddyEngineTag) {
-			setVersionUpdateProgress("正在更新代理引擎", 95, nil)
-			if warning := swapEngineBinaryWith(caddyPath, func() error {
-				return downloadAndInstallCaddyEngine(caddyPath, wantTag, tempRoot, nil)
-			}); warning != "" {
-				setVersionUpdateWarning(warning)
-			}
-		} else {
-			slog.Info("self-update: Caddy engine already compatible, skipping download", "tag", wantTag)
-		}
+		slog.Info("self-update: Caddy engine is managed independently, skipping download", "required_tag", requiredCaddyEngineTag)
 	}
 	setVersionUpdateProgress("正在重启", 97, nil)
 	return nil
@@ -859,10 +885,7 @@ func downloadToFileWithProgressAndSHA256(
 	req.Header.Set("User-Agent", updateRepoName)
 
 	client := &http.Client{
-		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			ResponseHeaderTimeout: 15 * time.Second, // 首包响应超时：15秒无响应头则快速失败
-		},
+		Transport: downloadHTTPTransport,
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -1031,7 +1054,15 @@ func replaceExecutableFromReader(target string, src io.Reader) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), target)
+	err = os.Rename(tmp.Name(), target)
+	if err != nil && runtime.GOOS == "windows" {
+		// Windows briefly retains executable image locks after Process.Kill().
+		for i := 0; i < 10 && err != nil; i++ {
+			time.Sleep(50 * time.Millisecond)
+			err = os.Rename(tmp.Name(), target)
+		}
+	}
+	return err
 }
 
 // versionUpdateHandler downloads the latest release and swaps the binaries in

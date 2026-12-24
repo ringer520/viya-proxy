@@ -11,7 +11,7 @@ import type {
   Provider,
   UpstreamHealth,
 } from "../types";
-import { refreshErrors,applyRetryVisible,authenticated,csrfToken,error,deleteBusy,ddnsRefreshSequence,refreshing,hosts,providers,l4Rules,ddnsRecords,certificates,ipBans,certExpiring,upstreamHealth,online,lastRefreshedAt } from "./useState";
+import { refreshErrors,applyRetryVisible,authenticated,csrfToken,error,deleteBusy,ddnsRefreshSequence,refreshing,hosts,providers,l4Rules,ddnsRecords,certificates,ipBans,certExpiring,upstreamHealth,online,caddyInstalled,caddyRunning,lastRefreshedAt } from "./useState";
 
 // ---- request sequencing (cross-domain) ----
 type Scope = "core" | "sites" | "layer4" | "ddns" | "certs" | "dns" | "bans" | "security";
@@ -24,7 +24,7 @@ export function registerRefreshTask(name: string, refresh: () => Promise<unknown
 
 type Target = { url: string; scope: Scope; apply: (data: unknown) => void };
 const targets: Target[] = [
-  { url: "/api/v1/health", scope: "core", apply: data => { const d = data as { ok?: boolean; caddy_ready?: boolean } | null; online.value = !!(d?.ok && d?.caddy_ready) } },
+  { url: "/api/v1/health", scope: "core", apply: data => { const d = data as { ok?: boolean; caddy_ready?: boolean; caddy_installed?: boolean; caddy_running?: boolean } | null; online.value = !!(d?.ok && d?.caddy_ready); caddyInstalled.value = d?.caddy_installed !== false; caddyRunning.value = !!d?.caddy_running } },
   { url: "/api/v1/proxy-hosts", scope: "core", apply: data => { hosts.value = data as Host[] } },
   { url: "/api/v1/proxy-hosts/health", scope: "sites", apply: data => { upstreamHealth.value = (data && typeof data === "object" ? data : {}) as Record<string, UpstreamHealth> } },
   { url: "/api/v1/layer4-rules", scope: "layer4", apply: data => { l4Rules.value = data as Layer4Rule[] } },

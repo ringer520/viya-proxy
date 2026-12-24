@@ -32,6 +32,9 @@ type alertConfig struct {
 }
 
 func (a *App) loadAlertConfig() alertConfig {
+	if a.db == nil {
+		return alertConfig{}
+	}
 	var raw string
 	if err := a.db.QueryRow(`SELECT value FROM panel_settings WHERE key=?`, alertSettingsKey).Scan(&raw); err != nil {
 		return alertConfig{}

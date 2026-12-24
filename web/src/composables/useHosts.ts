@@ -215,6 +215,7 @@ export const form = ref({
   rate_limit_window: "1s",
   type: "proxy",
   root_path: "",
+  spa_fallback: false,
   browse: false,
   redirect_target: "",
   redirect_status: 301,
@@ -462,6 +463,7 @@ export function openCreate(parentDomain?: string, type: Host["type"] = "proxy") 
     rate_limit_window: "1s",
     type,
     root_path: "",
+    spa_fallback: false,
     browse: false,
     redirect_target: "",
     redirect_status: 301,
@@ -523,6 +525,7 @@ export function openEdit(host: Host) {
     rate_limit_window: host.rate_limit_window || "1s",
     type: host.type || "proxy",
     root_path: host.root_path || "",
+    spa_fallback: !!host.spa_fallback,
     browse: !!host.browse,
     redirect_target: host.redirect_target || "",
     redirect_status: host.redirect_status || 301,
@@ -596,6 +599,7 @@ export function cloneHost(host: Host) {
     rate_limit_window: host.rate_limit_window || "1s",
     type: host.type || "proxy",
     root_path: host.root_path || "",
+    spa_fallback: !!host.spa_fallback,
     browse: !!host.browse,
     redirect_target: host.redirect_target || "",
     redirect_status: host.redirect_status || 301,
@@ -674,8 +678,8 @@ export async function save() {
     const payload = {
       ...form.value,
       domain: hostDomain,
-      // These legacy fields remain in storage for import compatibility, but
-      // the UI no longer exposes SPA fallback or public directory browsing.
+      // Public directory browsing remains in storage for import compatibility
+      // and is not exposed in the UI; SPA fallback is configurable for static sites.
       dns_provider_id:
         form.value.tls_mode === "dns-01" && form.value.dns_provider_id
           ? Number(form.value.dns_provider_id)
