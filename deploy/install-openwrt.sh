@@ -95,46 +95,46 @@ cleanup(){
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 # One attempt. $3 picks the timeout policy: fast (small files), big (release
-# archive with tolerant low-speed breaker: 20 KB/s over 25s by default, set
-# VIYA_MIN_SPEED=0 to disable), slow (no speed guard, -C - auto-resume).
+# archive: NO low-speed breaker by default, only 45s zero-byte stall guard +
+# -C - auto-resume; set VIYA_MIN_SPEED > 0 to opt in), slow (opt-in fallback).
 # Prefixed names avoid clobbering caller variables in busybox POSIX sh.
 download_once(){
  do_url=$1;do_dest=$2;do_mode=${3:-fast}
  if command -v curl >/dev/null 2>&1;then
   case "$do_mode" in
-   big)
-    do_min_speed="${VIYA_MIN_SPEED:-20480}"
-    case "$do_min_speed" in ''|*[!0-9]*) do_min_speed=20480;;esac
+   big|slow)
+    do_min_speed=0
+    if [ "$do_mode" = big ];then
+     do_min_speed="${VIYA_MIN_SPEED:-0}"
+     case "$do_min_speed" in ''|*[!0-9]*) do_min_speed=0;;esac
+    fi
     if [ "$do_min_speed" -gt 0 ];then
      curl -fL --connect-timeout 15 --max-time 900 --speed-limit "$do_min_speed" --speed-time 25 --progress-bar "$do_url" -o "$do_dest"
-    else
-     curl -fL --connect-timeout 15 --max-time 1800 --progress-bar "$do_url" -o "$do_dest"
+     return $?
     fi
-    ;;
-   slow)
     do_attempt=1;do_rc=0
     while [ "$do_attempt" -le 3 ];do
      do_rc=0
      if [ "$do_attempt" -gt 1 ] && [ -s "$do_dest" ];then
-      curl -fL -C - --connect-timeout 15 --max-time 1800 --progress-bar "$do_url" -o "$do_dest" || do_rc=$?
+      curl -fL -C - --connect-timeout 15 --max-time 1800 --speed-limit 1 --speed-time 45 --progress-bar "$do_url" -o "$do_dest" || do_rc=$?
       if [ "$do_rc" -eq 33 ];then
        rm -f "$do_dest";do_rc=0
-       curl -fL --connect-timeout 15 --max-time 1800 --progress-bar "$do_url" -o "$do_dest" || do_rc=$?
+       curl -fL --connect-timeout 15 --max-time 1800 --speed-limit 1 --speed-time 45 --progress-bar "$do_url" -o "$do_dest" || do_rc=$?
       fi
      else
-      curl -fL --connect-timeout 15 --max-time 1800 --progress-bar "$do_url" -o "$do_dest" || do_rc=$?
+      curl -fL --connect-timeout 15 --max-time 1800 --speed-limit 1 --speed-time 45 --progress-bar "$do_url" -o "$do_dest" || do_rc=$?
      fi
      [ "$do_rc" -eq 0 ] && return 0
      case "$do_rc" in
       18|28|35|52|55|56)
-       if [ "$do_attempt" -lt 3 ];then
+       if [ -s "$do_dest" ] && [ "$do_attempt" -lt 3 ];then
         echo "==> Connection interrupted (curl $do_rc); resuming ($do_attempt/3)..."
         sleep 2;do_attempt=$((do_attempt + 1));continue
        fi
+       return "$do_rc"
        ;;
       *) return "$do_rc";;
      esac
-     break
     done
     return "$do_rc"
     ;;
@@ -180,7 +180,9 @@ download(){
  done <<EOF
 $dl_candidates
 EOF
- if [ "$dl_mode" = big ];then
+ dl_min_speed="${VIYA_MIN_SPEED:-0}"
+ case "$dl_min_speed" in ''|*[!0-9]*) dl_min_speed=0;;esac
+ if [ "$dl_mode" = big ] && [ "$dl_min_speed" -gt 0 ];then
   dl_slow_list=$(
    {
     [ -z "$dl_best_url" ] || printf '%s\n' "$dl_best_url"
