@@ -202,6 +202,67 @@ func TestDownloadLowSpeedCircuitBreaker(t *testing.T) {
 	if sum == "" {
 		t.Fatal("expected non-empty sha256 sum")
 	}
+
+	// Case 3: minSpeedBytesPerSec = 0 with hasFallback = true -> slow stream completes without aborting
+	slowDoneServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		chunk := make([]byte, 50)
+		for i := 0; i < 10; i++ {
+			_, _ = w.Write(chunk)
+			if flusher != nil {
+				flusher.Flush()
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+	}))
+	defer slowDoneServer.Close()
+
+	dest3 := filepath.Join(dir, "test3.tar.gz")
+	optsDisabled := downloadMonitorOptions{
+		minSpeedBytesPerSec: 0,
+		warmupDuration:      200 * time.Millisecond,
+		stallTimeout:        5 * time.Second,
+		hasFallback:         true,
+	}
+	sum3, err := downloadToFileWithProgressAndSHA256(slowDoneServer.URL, dest3, 10<<20, nil, optsDisabled)
+	if err != nil {
+		t.Fatalf("expected success with minSpeedBytesPerSec=0, got: %v", err)
+	}
+	if sum3 == "" {
+		t.Fatal("expected non-empty sha256 sum")
+	}
+}
+
+func TestReleaseMirrorOrder(t *testing.T) {
+	t.Setenv("GH_PROXY", "")
+	checks := []struct {
+		name string
+		list []string
+	}{
+		{"latestReleasePageCandidates", latestReleasePageCandidates()},
+		{"releaseDownloadBases", releaseDownloadBases("v0.10.0")},
+		{"caddyEngineReleasesPageCandidates", caddyEngineReleasesPageCandidates()},
+	}
+	for _, tc := range checks {
+		idx := func(host string) int {
+			for i, u := range tc.list {
+				if strings.Contains(u, host) {
+					return i
+				}
+			}
+			return -1
+		}
+		iNet := idx("ghproxy.net")
+		iCom := idx("gh-proxy.com")
+		iFast := idx("ghfast.top")
+		if iNet < 0 || iCom < 0 || iFast < 0 {
+			t.Fatalf("%s missing mirror host: %v", tc.name, tc.list)
+		}
+		if !(iNet < iCom && iCom < iFast) {
+			t.Fatalf("%s expected ghproxy.net < gh-proxy.com < ghfast.top, got %v", tc.name, tc.list)
+		}
+	}
 }
 
 func TestDownloadStallTimeout(t *testing.T) {

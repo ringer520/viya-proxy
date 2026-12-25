@@ -81,7 +81,7 @@ var (
 
 	releaseHTTPTransport = &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
-		ResponseHeaderTimeout: 5 * time.Second,
+		ResponseHeaderTimeout: 8 * time.Second,
 		IdleConnTimeout:       30 * time.Second,
 		MaxIdleConns:          16,
 		MaxIdleConnsPerHost:   4,
@@ -233,9 +233,9 @@ func latestReleasePageCandidates() []string {
 		candidates = append(candidates, proxy+direct)
 	}
 	candidates = append(candidates,
-		"https://ghfast.top/"+direct,
 		"https://ghproxy.net/"+direct,
 		"https://gh-proxy.com/"+direct,
+		"https://ghfast.top/"+direct,
 		direct,
 	)
 	var out []string
@@ -487,9 +487,9 @@ func releaseDownloadBases(tag string) []string {
 	}
 	candidates = append(candidates,
 		direct,
-		"https://ghfast.top/"+direct,
 		"https://ghproxy.net/"+direct,
 		"https://gh-proxy.com/"+direct,
+		"https://ghfast.top/"+direct,
 	)
 	var bases []string
 	seen := make(map[string]bool)
@@ -693,7 +693,7 @@ func (a *App) downloadAndSwap(tag string) error {
 	asset := fmt.Sprintf("viya-linux-%s.tar.gz", arch)
 	bases := releaseDownloadBases(tag)
 
-	orderedBases, wantSum, gotValidFormat, probeErr := probeReleaseMirrors(bases, asset, 4*time.Second)
+	orderedBases, wantSum, gotValidFormat, probeErr := probeReleaseMirrors(bases, asset, 8*time.Second)
 	if probeErr != nil {
 		if gotValidFormat {
 			return errors.New("校验文件中找不到当前架构的产物")
@@ -718,9 +718,8 @@ func (a *App) downloadAndSwap(tag string) error {
 		hasFallback := i < len(orderedBases)-1
 		setVersionUpdateProgress("正在下载更新包", 4, nil)
 		opts := downloadMonitorOptions{
-			minSpeedBytesPerSec: 150 * 1024, // 150 KB/s
-			warmupDuration:      5 * time.Second,
-			stallTimeout:        10 * time.Second,
+			minSpeedBytesPerSec: 0,                // 取消低速熔断，有数据持续传输不主动中断
+			stallTimeout:        45 * time.Second, // 仅在连续 45 秒完全无字节传输时判定卡死切换
 			hasFallback:         hasFallback,
 		}
 		actualSum, dlErr := downloadToFileWithProgressAndSHA256(base+"/"+asset, archivePath, 256<<20, func(downloaded, total int64) {
@@ -731,7 +730,7 @@ func (a *App) downloadAndSwap(tag string) error {
 			setVersionUpdateProgress("正在下载更新包", percent, nil)
 		}, opts)
 		if dlErr != nil {
-			slog.Warn("self-update: mirror failed or speed too low, trying next mirror", "base", base, "error", dlErr)
+			slog.Warn("self-update: mirror download failed, trying next mirror", "base", base, "error", dlErr)
 			_ = os.Remove(archivePath)
 			continue
 		}
@@ -863,9 +862,9 @@ func extractArchiveBinaries(archivePath, stageDir string) (viyaStage, caddyStage
 }
 
 type downloadMonitorOptions struct {
-	minSpeedBytesPerSec int64         // e.g. 150 * 1024 (150 KB/s)
+	minSpeedBytesPerSec int64         // 0 disables low-speed circuit breaker
 	warmupDuration      time.Duration // e.g. 5 * time.Second
-	stallTimeout        time.Duration // e.g. 10 * time.Second
+	stallTimeout        time.Duration // e.g. 45 * time.Second
 	hasFallback         bool
 }
 
@@ -875,7 +874,7 @@ func downloadToFileWithProgressAndSHA256(
 	progress func(downloaded, total int64),
 	opts downloadMonitorOptions,
 ) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -940,7 +939,7 @@ func downloadToFileWithProgressAndSHA256(
 
 				if delta > 0 {
 					lastProgressTime = now
-				} else if now.Sub(lastProgressTime) >= opts.stallTimeout {
+				} else if opts.stallTimeout > 0 && now.Sub(lastProgressTime) >= opts.stallTimeout {
 					abortMu.Lock()
 					abortedErr = fmt.Errorf("download stalled for %v", opts.stallTimeout)
 					abortMu.Unlock()

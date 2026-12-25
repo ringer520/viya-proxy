@@ -463,9 +463,9 @@ func caddyEngineReleasesPageCandidates() []string {
 		candidates = append(candidates, proxy+direct)
 	}
 	candidates = append(candidates,
-		"https://ghfast.top/"+direct,
 		"https://ghproxy.net/"+direct,
 		"https://gh-proxy.com/"+direct,
+		"https://ghfast.top/"+direct,
 		direct,
 	)
 	var out []string
@@ -748,7 +748,7 @@ func downloadAndStageCaddyEngine(tag, tempRoot string, progress func(downloaded,
 	}
 
 	bases := caddyEngineReleaseBasesFn(tag)
-	orderedBases, wantSum, gotValidFormat, probeErr := probeReleaseMirrors(bases, asset, 4*time.Second)
+	orderedBases, wantSum, gotValidFormat, probeErr := probeReleaseMirrors(bases, asset, 8*time.Second)
 	if probeErr != nil {
 		if gotValidFormat {
 			return "", nil, errors.New("引擎校验文件中找不到当前架构的产物")
@@ -770,14 +770,13 @@ func downloadAndStageCaddyEngine(tag, tempRoot string, progress func(downloaded,
 	for i, base := range orderedBases {
 		hasFallback := i < len(orderedBases)-1
 		opts := downloadMonitorOptions{
-			minSpeedBytesPerSec: 150 * 1024,
-			warmupDuration:      5 * time.Second,
-			stallTimeout:        10 * time.Second,
+			minSpeedBytesPerSec: 0,                // 取消低速熔断，有数据持续传输不主动中断
+			stallTimeout:        45 * time.Second, // 仅在连续 45 秒完全无字节传输时判定卡死切换
 			hasFallback:         hasFallback,
 		}
 		actualSum, dlErr := downloadToFileWithProgressAndSHA256(base+"/"+asset, archivePath, 256<<20, progress, opts)
 		if dlErr != nil {
-			slog.Warn("caddy-engine: mirror failed or speed too low, trying next mirror", "base", base, "error", dlErr)
+			slog.Warn("caddy-engine: mirror download failed, trying next mirror", "base", base, "error", dlErr)
 			_ = os.Remove(archivePath)
 			continue
 		}
