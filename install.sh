@@ -15,7 +15,7 @@ REPO="ringer520/viya-proxy"
 # Mirror candidates in one place: the Go self-updater probes the same hosts, and
 # third-party mirrors come and go, so keeping the list here avoids editing three
 # loops whenever it changes.
-MIRRORS="https://ghfast.top/ https://ghproxy.net/ https://gh-proxy.com/"
+MIRRORS="https://ghproxy.net/ https://gh-proxy.com/ https://ghfast.top/"
 
 # Normalise GH_PROXY before anything reads it: the sudo re-exec, the OpenWrt
 # bootstrap and the release URLs all concatenate it with an absolute URL, so a
@@ -34,21 +34,21 @@ fi
 # with no mirror at all.
 probe_mirror() {
   [ -z "${GH_PROXY:-}" ] || return 0
-  target="https://github.com/${REPO}/releases/latest/download/sha256sums.txt"
+  pm_target="https://github.com/${REPO}/releases/latest/download/sha256sums.txt"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL -I --connect-timeout 4 --max-time 8 "$target" >/dev/null 2>&1 && return 0
-    for mirror in $MIRRORS; do
-      if curl -fsSL -I --connect-timeout 4 --max-time 8 "${mirror}${target}" >/dev/null 2>&1; then
-        GH_PROXY="$mirror"
+    curl -fsSL -I --connect-timeout 4 --max-time 8 "$pm_target" >/dev/null 2>&1 && return 0
+    for pm_mirror in $MIRRORS; do
+      if curl -fsSL -I --connect-timeout 4 --max-time 8 "${pm_mirror}${pm_target}" >/dev/null 2>&1; then
+        GH_PROXY="$pm_mirror"
         echo "==> Direct GitHub releases unreachable; using mirror: $GH_PROXY"
         return 0
       fi
     done
   elif command -v wget >/dev/null 2>&1; then
-    wget --spider -T 6 -q "$target" >/dev/null 2>&1 && return 0
-    for mirror in $MIRRORS; do
-      if wget --spider -T 6 -q "${mirror}${target}" >/dev/null 2>&1; then
-        GH_PROXY="$mirror"
+    wget --spider -T 6 -q "$pm_target" >/dev/null 2>&1 && return 0
+    for pm_mirror in $MIRRORS; do
+      if wget --spider -T 6 -q "${pm_mirror}${pm_target}" >/dev/null 2>&1; then
+        GH_PROXY="$pm_mirror"
         echo "==> Direct GitHub releases unreachable; using mirror: $GH_PROXY"
         return 0
       fi
@@ -59,39 +59,77 @@ probe_mirror() {
 
 # One download attempt. "$3" picks the timeout policy:
 #   fast  small files (checksums, bootstrap script)
-#   big   release archive: low-speed circuit breaker
-#   slow  last resort: no speed guard and a generous ceiling, so a working but
-#         slow link still finishes instead of failing the install
+#   big   release archive: tolerant low-speed circuit breaker (20 KB/s over 25s
+#         by default, overridable via VIYA_MIN_SPEED; set 0 to disable)
+#   slow  last resort: no speed guard, up to 3 attempts with -C - resume on
+#         transient transfer errors
+# Note: POSIX sh has no `local`, so helper variables use unique prefixes to
+# avoid clobbering callers (in particular download()'s original URL).
 download_once() {
-  url="$1"
-  dest="$2"
-  mode="${3:-fast}"
+  do_url="$1"
+  do_dest="$2"
+  do_mode="${3:-fast}"
   if command -v curl >/dev/null 2>&1; then
-    case "$mode" in
+    case "$do_mode" in
       big)
-        # Abort once the transfer stays below 120 KB/s for 15 seconds. Even a
-        # ~7 MB panel package or ~17 MB Caddy engine archive would waste minutes
-        # on a 40 KB/s route if left to --max-time alone; retries are left to
-        # the mirror loop, since --retry would restart that stopwatch on the
-        # same slow host.
-        curl -fL --connect-timeout 10 --max-time 900 \
-          --speed-limit 122880 --speed-time 15 --progress-bar "$url" -o "$dest"
+        do_min_speed="${VIYA_MIN_SPEED:-20480}"
+        case "$do_min_speed" in
+          ''|*[!0-9]*) do_min_speed=20480 ;;
+        esac
+        if [ "$do_min_speed" -gt 0 ]; then
+          curl -fL --connect-timeout 10 --max-time 900 \
+            --speed-limit "$do_min_speed" --speed-time 25 --progress-bar "$do_url" -o "$do_dest"
+        else
+          curl -fL --connect-timeout 10 --max-time 1800 --progress-bar "$do_url" -o "$do_dest"
+        fi
         ;;
       slow)
-        curl -fL --retry 1 --connect-timeout 15 --max-time 1800 --progress-bar "$url" -o "$dest"
+        do_attempt=1
+        do_rc=0
+        while [ "$do_attempt" -le 3 ]; do
+          do_rc=0
+          if [ "$do_attempt" -gt 1 ] && [ -s "$do_dest" ]; then
+            curl -fL -C - --connect-timeout 15 --max-time 1800 --progress-bar "$do_url" -o "$do_dest" || do_rc=$?
+            if [ "$do_rc" -eq 33 ]; then
+              rm -f "$do_dest"
+              do_rc=0
+              curl -fL --connect-timeout 15 --max-time 1800 --progress-bar "$do_url" -o "$do_dest" || do_rc=$?
+            fi
+          else
+            curl -fL --connect-timeout 15 --max-time 1800 --progress-bar "$do_url" -o "$do_dest" || do_rc=$?
+          fi
+          if [ "$do_rc" -eq 0 ]; then
+            return 0
+          fi
+          case "$do_rc" in
+            18|28|35|52|55|56)
+              if [ "$do_attempt" -lt 3 ]; then
+                echo "==> Connection interrupted (curl $do_rc); resuming ($do_attempt/3)..."
+                sleep 2
+                do_attempt=$((do_attempt + 1))
+                continue
+              fi
+              ;;
+            *)
+              return "$do_rc"
+              ;;
+          esac
+          break
+        done
+        return "$do_rc"
         ;;
       *)
-        curl -fL --retry 1 --connect-timeout 10 --max-time 120 --progress-bar "$url" -o "$dest"
+        curl -fL --retry 1 --connect-timeout 10 --max-time 120 --progress-bar "$do_url" -o "$do_dest"
         ;;
     esac
   elif command -v wget >/dev/null 2>&1; then
     # -T bounds a stalled read on both GNU and busybox wget; --tries differs
     # between the two, so leave retries to the mirror loop below. wget has no
     # byte-rate guard, which is why the slow mode also raises its timeout.
-    if [ "$mode" = slow ]; then
-      wget -T 60 "$url" -O "$dest"
+    if [ "$do_mode" = slow ]; then
+      wget -T 60 "$do_url" -O "$do_dest"
     else
-      wget -T 20 "$url" -O "$dest"
+      wget -T 20 "$do_url" -O "$do_dest"
     fi
   else
     echo "Error: neither curl nor wget is available. Install one and retry." >&2
@@ -99,22 +137,19 @@ download_once() {
   fi
 }
 
-# Sample ~512 KiB from a candidate and print its speed in bytes per second.
-# A HEAD request only proves reachability; mirrors routinely differ by 10x in
-# throughput, so the fixed order in MIRRORS can pick a working-but-slow route.
+# Sample ~256 KiB from a candidate and print its speed in bytes per second.
+# Only HTTP 200/206 responses count so fast 403/502 error pages score 0.
 sample_speed() {
-  url="$1"
+  ss_url="$1"
   # -L follows GitHub release 302 redirects to object storage; --max-filesize
   # makes a server that ignores Range fail immediately instead of streaming the
-  # entire archive into /dev/null just to time it. Throughput is computed
-  # from the transfer window only: on a 512 KiB sample, TLS and TTFB would
-  # otherwise dominate and flatten every fast mirror into the same few hundred KB/s.
-  metrics=$(curl -sL -o /dev/null -r 0-524287 -m 6 --max-filesize 1048576 \
-    -w '%{size_download} %{time_total} %{time_starttransfer}' "$url" 2>/dev/null || true)
+  # entire archive into /dev/null just to time it.
+  ss_metrics=$(curl -sL -o /dev/null -r 0-262143 --connect-timeout 4 -m 8 --max-filesize 1048576 \
+    -w '%{http_code} %{size_download} %{time_total} %{time_starttransfer}' "$ss_url" 2>/dev/null || true)
   # shellcheck disable=SC2086
-  set -- $metrics
-  awk -v size="${1:-0}" -v total="${2:-0}" -v ttfb="${3:-0}" 'BEGIN {
-    if (size <= 0) { print 0; exit }
+  set -- $ss_metrics
+  awk -v code="${1:-000}" -v size="${2:-0}" -v total="${3:-0}" -v ttfb="${4:-0}" 'BEGIN {
+    if ((code != "200" && code != "206") || size <= 0) { print 0; exit }
     window = total - ttfb
     if (window < 0.05) window = 0.05
     printf "%.0f\n", size / window
@@ -136,32 +171,33 @@ canonical_github_url() {
   esac
 }
 
-# Print the candidates fastest-first, keeping failures at the end so the caller
-# still tries them. Falls back to the plain URL when curl is unavailable or the
-# sampling produced nothing usable.
+# Print the candidates fastest-first, preserving input order on ties (so an
+# explicit GH_PROXY stays ahead of direct GitHub when sampling ties at 0).
 rank_download_routes() {
-  url="$1"
+  rr_url="$1"
   if ! command -v curl >/dev/null 2>&1; then
-    printf '%s\n' "$url"
+    printf '%s\n' "$rr_url"
     return 0
   fi
-  raw_url=$(canonical_github_url "$url")
-  ranked=$(
+  rr_raw_url=$(canonical_github_url "$rr_url")
+  rr_idx=0
+  rr_ranked=$(
     {
-      printf '%s\n' "$url"
-      if [ -n "$raw_url" ]; then
-        printf '%s\n' "$raw_url"
-        [ -z "${GH_PROXY:-}" ] || printf '%s\n' "${GH_PROXY}${raw_url}"
-        for mirror in $MIRRORS; do printf '%s\n' "${mirror}${raw_url}"; done
+      printf '%s\n' "$rr_url"
+      if [ -n "$rr_raw_url" ]; then
+        [ -z "${GH_PROXY:-}" ] || printf '%s\n' "${GH_PROXY}${rr_raw_url}"
+        for rr_mirror in $MIRRORS; do printf '%s\n' "${rr_mirror}${rr_raw_url}"; done
+        printf '%s\n' "$rr_raw_url"
       fi
-    } | awk '!seen[$0]++' | while IFS= read -r candidate; do
-      printf '%s %s\n' "$(sample_speed "$candidate")" "$candidate"
-    done | sort -k1,1 -rn | awk '{ sub(/^[^ ]+ /, ""); print }'
+    } | awk 'NF && !seen[$0]++' | while IFS= read -r rr_candidate; do
+      rr_idx=$((rr_idx + 1))
+      printf '%s %s %s\n' "$(sample_speed "$rr_candidate")" "$rr_idx" "$rr_candidate"
+    done | sort -k1,1rn -k2,2n | awk '{ sub(/^[^ ]+ [^ ]+ /, ""); print }'
   )
-  if [ -n "$ranked" ]; then
-    printf '%s\n' "$ranked"
+  if [ -n "$rr_ranked" ]; then
+    printf '%s\n' "$rr_ranked"
   else
-    printf '%s\n' "$url"
+    printf '%s\n' "$rr_url"
   fi
 }
 
@@ -169,49 +205,91 @@ rank_download_routes() {
 # carry a mirror prefix, so reduce it to the canonical GitHub address and skip
 # the mirror that just failed.
 download() {
-  url="$1"
-  dest="$2"
-  mode="${3:-fast}"
-  if [ "$mode" = big ]; then
-    # Large files are worth ranking first: sampling costs a couple of megabytes
-    # but avoids spending minutes on a route that only just clears the guard.
-    ranked=$(rank_download_routes "$url")
-    while IFS= read -r candidate; do
-      [ -n "$candidate" ] || continue
-      [ "$candidate" = "$url" ] || echo "==> Trying ranked route: $candidate"
-      if download_once "$candidate" "$dest" "$mode"; then
+  dl_orig_url="$1"
+  dl_dest="$2"
+  dl_mode="${3:-fast}"
+  if [ "$dl_mode" = big ]; then
+    dl_ranked=$(rank_download_routes "$dl_orig_url")
+    dl_best_url=""
+    dl_best_bytes=0
+    dl_dead_urls="
+"
+    while IFS= read -r dl_candidate; do
+      [ -n "$dl_candidate" ] || continue
+      rm -f "$dl_dest"
+      [ "$dl_candidate" = "$dl_orig_url" ] || echo "==> Trying ranked route: $dl_candidate"
+      dl_rc=0
+      download_once "$dl_candidate" "$dl_dest" "$dl_mode" || dl_rc=$?
+      if [ "$dl_rc" -eq 0 ]; then
+        return 0
+      fi
+      if [ -f "$dl_dest" ]; then
+        dl_got_bytes=$(wc -c < "$dl_dest" 2>/dev/null | tr -d ' \t\r\n' || echo 0)
+        case "$dl_got_bytes" in
+          ''|*[!0-9]*) dl_got_bytes=0 ;;
+        esac
+        if [ "$dl_got_bytes" -gt "$dl_best_bytes" ]; then
+          dl_best_bytes="$dl_got_bytes"
+          dl_best_url="$dl_candidate"
+        fi
+        rm -f "$dl_dest"
+      fi
+      if [ "$dl_rc" -eq 6 ]; then
+        dl_dead_urls="${dl_dead_urls}${dl_candidate}
+"
+      fi
+    done <<EOF
+$dl_ranked
+EOF
+    dl_slow_list=$(
+      {
+        [ -z "$dl_best_url" ] || printf '%s\n' "$dl_best_url"
+        printf '%s\n' "$dl_orig_url"
+        printf '%s\n' "$dl_ranked"
+      } | awk 'NF && !seen[$0]++'
+    )
+    while IFS= read -r dl_candidate; do
+      [ -n "$dl_candidate" ] || continue
+      case "$dl_dead_urls" in
+        *"
+${dl_candidate}
+"*) continue ;;
+      esac
+      rm -f "$dl_dest"
+      echo "==> No route finished above the speed guard; retrying without speed limit: $dl_candidate"
+      echo "    This can take several minutes on a slow link; progress is shown below."
+      if download_once "$dl_candidate" "$dl_dest" slow; then
         return 0
       fi
     done <<EOF
-$ranked
+$dl_slow_list
 EOF
-    echo "==> No ranked route completed; retrying $url without the speed guard."
-    echo "    This can take several minutes on a slow link; progress is shown below."
-    if download_once "$url" "$dest" slow; then
-      return 0
-    fi
-    echo "Error: failed to download $url" >&2
+    rm -f "$dl_dest"
+    echo "Error: failed to download $dl_orig_url" >&2
     exit 1
   fi
-  if download_once "$url" "$dest" "$mode"; then
+  rm -f "$dl_dest"
+  if download_once "$dl_orig_url" "$dl_dest" "$dl_mode"; then
     return 0
   fi
 
-  raw_url=$(canonical_github_url "$url")
-  if [ -n "$raw_url" ]; then
-    for mirror in $MIRRORS; do
-      mirror_url="${mirror}${raw_url}"
-      if [ "$mirror_url" = "$url" ]; then
+  dl_raw_url=$(canonical_github_url "$dl_orig_url")
+  if [ -n "$dl_raw_url" ]; then
+    for dl_mirror in $MIRRORS ""; do
+      dl_mirror_url="${dl_mirror}${dl_raw_url}"
+      if [ "$dl_mirror_url" = "$dl_orig_url" ]; then
         continue
       fi
-      echo "==> Download failed. Retrying via mirror: ${mirror_url}"
-      if download_once "$mirror_url" "$dest" "$mode"; then
+      rm -f "$dl_dest"
+      echo "==> Download failed. Retrying via route: ${dl_mirror_url}"
+      if download_once "$dl_mirror_url" "$dl_dest" "$dl_mode"; then
         return 0
       fi
     done
   fi
 
-  echo "Error: failed to download $url" >&2
+  rm -f "$dl_dest"
+  echo "Error: failed to download $dl_orig_url" >&2
   exit 1
 }
 
@@ -266,6 +344,7 @@ if [ "$(id -u)" -ne 0 ]; then
       SKIP_CADDY_DOWNLOAD="${SKIP_CADDY_DOWNLOAD:-}" \
       VIYA_INSTALL_LISTEN="${VIYA_INSTALL_LISTEN:-}" \
       VIYA_INSTALL_PORT="${VIYA_INSTALL_PORT:-}" \
+      VIYA_MIN_SPEED="${VIYA_MIN_SPEED:-}" \
       GH_PROXY="${GH_PROXY:-}" sh "$0"
   fi
   # Piped through `curl | sh`: the script body lives on stdin, so it cannot be
@@ -275,8 +354,9 @@ if [ "$(id -u)" -ne 0 ]; then
     SKIP_CADDY_DOWNLOAD="${SKIP_CADDY_DOWNLOAD:-}" \
     VIYA_INSTALL_LISTEN="${VIYA_INSTALL_LISTEN:-}" \
     VIYA_INSTALL_PORT="${VIYA_INSTALL_PORT:-}" \
+    VIYA_MIN_SPEED="${VIYA_MIN_SPEED:-}" \
     GH_PROXY="${GH_PROXY:-}" \
-    sh -c 'set -eu; task=$(mktemp -d); trap "rm -rf \"$task\"" EXIT; raw="https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh"; ok=0; for prefix in "${GH_PROXY:-}" "https://ghfast.top/" "https://ghproxy.net/" "https://gh-proxy.com/" ""; do url="${prefix}${raw}"; if command -v curl >/dev/null 2>&1; then if curl -fL --retry 1 --connect-timeout 8 --max-time 60 "$url" -o "$task/install.sh"; then ok=1; break; fi; else if wget -T 15 -O "$task/install.sh" "$url"; then ok=1; break; fi; fi; done; [ "$ok" -eq 1 ] || { echo "Error: failed to download install.sh under sudo." >&2; exit 1; }; sh "$task/install.sh"'
+    sh -c 'set -eu; task=$(mktemp -d); trap "rm -rf \"$task\"" EXIT; raw="https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh"; ok=0; for prefix in "${GH_PROXY:-}" "https://ghproxy.net/" "https://gh-proxy.com/" "https://ghfast.top/" ""; do url="${prefix}${raw}"; if command -v curl >/dev/null 2>&1; then if curl -fL --retry 1 --connect-timeout 8 --max-time 60 "$url" -o "$task/install.sh"; then ok=1; break; fi; else if wget -T 15 -O "$task/install.sh" "$url"; then ok=1; break; fi; fi; done; [ "$ok" -eq 1 ] || { echo "Error: failed to download install.sh under sudo." >&2; exit 1; }; sh "$task/install.sh"'
 fi
 
 if [ "$(uname -s)" != "Linux" ]; then
@@ -289,7 +369,7 @@ if [ -r /etc/openwrt_release ]; then
   probe_mirror
   stage=$(mktemp -d /tmp/viya-bootstrap.XXXXXX)
   trap 'rm -rf "$stage"' EXIT
-  export GH_PROXY VERSION CADDY_VERSION SKIP_CADDY_DOWNLOAD VIYA_INSTALL_PORT
+  export GH_PROXY VERSION CADDY_VERSION SKIP_CADDY_DOWNLOAD VIYA_INSTALL_PORT VIYA_MIN_SPEED
   download "${GH_PROXY}https://raw.githubusercontent.com/${REPO}/main/deploy/install-openwrt.sh" "$stage/install.sh" fast
   sh "$stage/install.sh"
   exit $?

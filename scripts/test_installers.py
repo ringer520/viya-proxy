@@ -131,13 +131,15 @@ class InstallScriptMirrorTests(unittest.TestCase):
         # address is extracted first for both big-file ranking and small files.
         self.assertIn('canonical_github_url()', self.text)
         self.assertIn('${1##*https://github.com/}', self.text)
-        self.assertIn('raw_url=$(canonical_github_url "$url")', self.text)
-        self.assertIn('if [ "$mirror_url" = "$url" ]', self.text)
+        self.assertIn('dl_raw_url=$(canonical_github_url "$dl_orig_url")', self.text)
+        self.assertIn('if [ "$dl_mirror_url" = "$dl_orig_url" ]', self.text)
 
     def test_sample_speed_follows_redirects(self):
         # GitHub release URLs return 302 redirects to object storage; without -L
-        # curl measures 0 bytes and every route ties at 0 B/s.
-        self.assertIn('curl -sL -o /dev/null -r 0-524287', self.text)
+        # curl measures 0 bytes and every route ties at 0 B/s. HTTP status is
+        # also checked so fast 403/502 error pages score 0.
+        self.assertIn('curl -sL -o /dev/null -r 0-262143', self.text)
+        self.assertIn('%{http_code}', self.text)
 
     def test_openwrt_bootstrap_exports_proxy(self):
         self.assertIn('export GH_PROXY', self.text)
@@ -153,8 +155,9 @@ class InstallScriptMirrorTests(unittest.TestCase):
 
     def test_sudo_forwards_port_and_uses_mirror_fallbacks(self):
         self.assertIn('VIYA_INSTALL_PORT="${VIYA_INSTALL_PORT:-}"', self.text)
-        self.assertIn('for prefix in "${GH_PROXY:-}" "https://ghfast.top/" "https://ghproxy.net/" "https://gh-proxy.com/" ""; do', self.text)
-        self.assertIn('export GH_PROXY VERSION CADDY_VERSION SKIP_CADDY_DOWNLOAD VIYA_INSTALL_PORT', self.text)
+        self.assertIn('VIYA_MIN_SPEED="${VIYA_MIN_SPEED:-}"', self.text)
+        self.assertIn('for prefix in "${GH_PROXY:-}" "https://ghproxy.net/" "https://gh-proxy.com/" "https://ghfast.top/" ""; do', self.text)
+        self.assertIn('export GH_PROXY VERSION CADDY_VERSION SKIP_CADDY_DOWNLOAD VIYA_INSTALL_PORT VIYA_MIN_SPEED', self.text)
 
     def test_openwrt_offline_and_ipv6_and_rollback_fixes_present(self):
         openwrt = (ROOT / 'deploy/install-openwrt.sh').read_text(encoding='utf-8')
@@ -223,6 +226,238 @@ printf '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef *./viya
         res = self._run_sh(snippet)
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(res.stdout.strip(), '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef')
+
+    def _extract_functions(self, rel, start_marker, end_marker):
+        text = (ROOT / rel).read_text(encoding='utf-8')
+        start = text.index(start_marker)
+        end = text.index(end_marker, start)
+        return text[start:end]
+
+    def _make_mock_env(self, tmp_dir, curl_body):
+        bin_dir = Path(tmp_dir) / 'bin'
+        bin_dir.mkdir(exist_ok=True)
+        for name, body in [('curl', curl_body), ('sleep', 'exit 0\n')]:
+            p = bin_dir / name
+            p.write_text('#!/bin/sh\n' + body, encoding='utf-8', newline='\n')
+            p.chmod(0o755)
+        env = dict(os.environ)
+        env['TEST_TMP'] = str(tmp_dir).replace('\\', '/')
+        if os.name == 'nt' and len(env['TEST_TMP']) >= 2 and env['TEST_TMP'][1] == ':':
+            env['TEST_TMP'] = '/' + env['TEST_TMP'][0].lower() + env['TEST_TMP'][2:]
+        return env
+
+    def _run_sh_env(self, script, env, tmp_dir):
+        sh = _find_posix_sh()
+        script_file = Path(tmp_dir) / 'run.sh'
+        script_file.write_text(script, encoding='utf-8', newline='\n')
+        return subprocess.run(
+            [sh, str(script_file)],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+            timeout=20,
+        )
+
+    def test_install_sh_slow_fallback_prefers_most_progress_and_skips_dns_dead(self):
+        funcs = self._extract_functions('install.sh', 'MIRRORS=', '# Return 0 if tag')
+        curl_mock = r'''
+log="$TEST_TMP/curl.log"
+is_sample=0; has_limit=0; out=""; url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -r) is_sample=1; shift 2 ;;
+    --speed-limit) has_limit=1; shift 2 ;;
+    -o) out="$2"; shift 2 ;;
+    http*) url="$1"; shift ;;
+    *) shift ;;
+  esac
+done
+if [ "$is_sample" -eq 1 ]; then
+  case "$url" in
+    https://github.com/*) printf '206 40000 1.0 0.2' ;;
+    https://ghproxy.net/*) printf '206 30000 1.0 0.2' ;;
+    https://gh-proxy.com/*) printf '206 20000 1.0 0.2' ;;
+    https://ghfast.top/*) printf '000 0 1.0 0.0' ;;
+  esac
+  exit 0
+fi
+printf 'limit=%s url=%s\n' "$has_limit" "$url" >> "$log"
+case "$url" in
+  https://github.com/*)
+    dd if=/dev/zero of="$out" bs=1 count=2000 2>/dev/null
+    exit 28 ;;
+  https://ghproxy.net/*)
+    dd if=/dev/zero of="$out" bs=1 count=1500 2>/dev/null
+    exit 28 ;;
+  https://gh-proxy.com/*)
+    if [ "$has_limit" -eq 1 ]; then
+      dd if=/dev/zero of="$out" bs=1 count=15000 2>/dev/null
+      exit 28
+    fi
+    printf 'OK-ARCHIVE' > "$out"
+    exit 0 ;;
+  https://ghfast.top/*)
+    exit 6 ;;
+esac
+exit 1
+'''
+        with tempfile.TemporaryDirectory(prefix='viya-dl-test-') as tmp:
+            env = self._make_mock_env(tmp, curl_mock)
+            script = f'''set -eu
+export PATH="$TEST_TMP/bin:$PATH"
+{funcs}
+GH_PROXY="https://ghproxy.net/"
+url="https://ghproxy.net/https://github.com/ringer520/viya-proxy/releases/latest/download/viya-linux-amd64.tar.gz"
+dest="$TEST_TMP/archive.tar.gz"
+download "$url" "$dest" big
+printf 'CALLER_URL=%s\n' "$url"
+printf 'CONTENT=%s\n' "$(cat "$dest")"
+'''
+            res = self._run_sh_env(script, env, tmp)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn('CONTENT=OK-ARCHIVE', res.stdout)
+            self.assertIn('CALLER_URL=https://ghproxy.net/https://github.com/ringer520/viya-proxy/releases/latest/download/viya-linux-amd64.tar.gz', res.stdout)
+            calls = (Path(tmp) / 'curl.log').read_text(encoding='utf-8').splitlines()
+            slow_calls = [c for c in calls if c.startswith('limit=0 ')]
+            self.assertEqual(len(slow_calls), 1, calls)
+            self.assertIn('gh-proxy.com', slow_calls[0])
+            self.assertFalse(any('ghfast.top' in c for c in slow_calls), calls)
+
+    def test_install_sh_slow_mode_resumes_with_continue_flag(self):
+        funcs = self._extract_functions('install.sh', 'MIRRORS=', '# Return 0 if tag')
+        curl_mock = r'''
+has_resume=0; out=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -C) has_resume=1; shift 2 ;;
+    -o) out="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ "$has_resume" -eq 0 ]; then
+  printf 'part1-' > "$out"
+  exit 56
+fi
+printf 'part2' >> "$out"
+exit 0
+'''
+        with tempfile.TemporaryDirectory(prefix='viya-resume-test-') as tmp:
+            env = self._make_mock_env(tmp, curl_mock)
+            script = f'''set -eu
+export PATH="$TEST_TMP/bin:$PATH"
+{funcs}
+download_once "https://ghproxy.net/https://github.com/ringer520/viya-proxy/releases/latest/download/a.tar.gz" "$TEST_TMP/a.tar.gz" slow
+cat "$TEST_TMP/a.tar.gz"
+'''
+            res = self._run_sh_env(script, env, tmp)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn('resuming (1/3)', res.stdout)
+            self.assertEqual((Path(tmp) / 'a.tar.gz').read_text(encoding='utf-8'), 'part1-part2')
+
+    def test_install_sh_sample_speed_rejects_502_and_preserves_gh_proxy_tie(self):
+        funcs = self._extract_functions('install.sh', 'MIRRORS=', '# Return 0 if tag')
+        curl_mock = r'''
+url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    http*) url="$1"; shift ;;
+    *) shift ;;
+  esac
+done
+case "$url" in
+  https://github.com/*) printf '502 8000 0.1 0.05' ;;
+  *) printf '000 0 8.0 0.0' ;;
+esac
+exit 0
+'''
+        with tempfile.TemporaryDirectory(prefix='viya-rank-test-') as tmp:
+            env = self._make_mock_env(tmp, curl_mock)
+            script = f'''set -eu
+export PATH="$TEST_TMP/bin:$PATH"
+{funcs}
+GH_PROXY="https://gh-proxy.com/"
+u="https://gh-proxy.com/https://github.com/ringer520/viya-proxy/releases/latest/download/viya-linux-amd64.tar.gz"
+printf 'SPEED=%s\n' "$(sample_speed "https://github.com/ringer520/viya-proxy/releases/latest/download/viya-linux-amd64.tar.gz")"
+printf 'FIRST=%s\n' "$(rank_download_routes "$u" | head -n 1)"
+'''
+            res = self._run_sh_env(script, env, tmp)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn('SPEED=0', res.stdout)
+            self.assertIn('FIRST=https://gh-proxy.com/https://github.com/ringer520/viya-proxy/releases/latest/download/viya-linux-amd64.tar.gz', res.stdout)
+
+    def test_install_sh_min_speed_zero_disables_speed_limit(self):
+        funcs = self._extract_functions('install.sh', 'MIRRORS=', '# Return 0 if tag')
+        curl_mock = r'''
+printf '%s\n' "$*" > "$TEST_TMP/args.txt"
+exit 0
+'''
+        with tempfile.TemporaryDirectory(prefix='viya-speed0-test-') as tmp:
+            env = self._make_mock_env(tmp, curl_mock)
+            script = f'''set -eu
+export PATH="$TEST_TMP/bin:$PATH"
+{funcs}
+VIYA_MIN_SPEED=0
+download_once "https://ghproxy.net/https://github.com/ringer520/viya-proxy/releases/latest/download/a.tar.gz" "$TEST_TMP/a.tar.gz" big
+'''
+            res = self._run_sh_env(script, env, tmp)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            args = (Path(tmp) / 'args.txt').read_text(encoding='utf-8')
+            self.assertNotIn('--speed-limit', args)
+            self.assertNotIn('--speed-time', args)
+
+    def test_openwrt_slow_fallback_prefers_most_progress_and_skips_dns_dead(self):
+        funcs = self._extract_functions('deploy/install-openwrt.sh', 'MIRRORS=', 'probe_mirror\n')
+        funcs2 = self._extract_functions('deploy/install-openwrt.sh', 'download_once(){', 'PKG=viya-linux-$ARCH')
+        curl_mock = r'''
+log="$TEST_TMP/curl.log"
+has_limit=0; out=""; url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --speed-limit) has_limit=1; shift 2 ;;
+    -o) out="$2"; shift 2 ;;
+    http*) url="$1"; shift ;;
+    *) shift ;;
+  esac
+done
+printf 'limit=%s url=%s\n' "$has_limit" "$url" >> "$log"
+case "$url" in
+  https://github.com/*)
+    dd if=/dev/zero of="$out" bs=1 count=1000 2>/dev/null
+    exit 28 ;;
+  https://ghproxy.net/*)
+    dd if=/dev/zero of="$out" bs=1 count=1500 2>/dev/null
+    exit 28 ;;
+  https://gh-proxy.com/*)
+    if [ "$has_limit" -eq 1 ]; then
+      dd if=/dev/zero of="$out" bs=1 count=12000 2>/dev/null
+      exit 28
+    fi
+    printf 'OPENWRT-OK' > "$out"
+    exit 0 ;;
+  https://ghfast.top/*)
+    exit 6 ;;
+esac
+exit 1
+'''
+        with tempfile.TemporaryDirectory(prefix='viya-owrt-dl-') as tmp:
+            env = self._make_mock_env(tmp, curl_mock)
+            script = f'''set -eu
+export PATH="$TEST_TMP/bin:$PATH"
+GH_PROXY="https://ghproxy.net/"
+{funcs}
+{funcs2}
+download "https://ghproxy.net/https://github.com/ringer520/viya-proxy/releases/latest/download/viya-linux-amd64.tar.gz" "$TEST_TMP/a.tar.gz" big
+cat "$TEST_TMP/a.tar.gz"
+'''
+            res = self._run_sh_env(script, env, tmp)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertTrue(res.stdout.endswith('OPENWRT-OK'), res.stdout)
+            calls = (Path(tmp) / 'curl.log').read_text(encoding='utf-8').splitlines()
+            slow_calls = [c for c in calls if c.startswith('limit=0 ')]
+            self.assertEqual(len(slow_calls), 1, calls)
+            self.assertIn('gh-proxy.com', slow_calls[0])
+            self.assertFalse(any('ghfast.top' in c for c in slow_calls), calls)
 
 
 if __name__=='__main__':unittest.main()
