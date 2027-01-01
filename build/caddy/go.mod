@@ -6,8 +6,12 @@ require (
 	github.com/caddy-dns/alidns v1.0.29
 	github.com/caddy-dns/cloudflare v0.2.4
 	github.com/caddy-dns/digitalocean v0.0.0-20250606074528-04bde2867106
+	github.com/caddy-dns/duckdns v0.5.0
 	github.com/caddy-dns/godaddy v1.2.0
+	github.com/caddy-dns/hetzner/v2 v2.0.1
+	github.com/caddy-dns/huaweicloud v1.0.1
 	github.com/caddy-dns/namecheap v1.0.0
+	github.com/caddy-dns/porkbun v0.3.1
 	github.com/caddy-dns/tencentcloud v0.4.3
 	github.com/caddy-dns/vultr v0.0.0-20250723121531-55bf3e9768be
 	github.com/caddyserver/caddy/v2 v2.11.7
@@ -72,6 +76,7 @@ require (
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
 	github.com/hashicorp/go-cleanhttp v0.5.2 // indirect
 	github.com/hashicorp/go-retryablehttp v0.7.8 // indirect
+	github.com/hetznercloud/hcloud-go/v2 v2.37.0 // indirect
 	github.com/huandu/xstrings v1.6.1 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
@@ -83,9 +88,13 @@ require (
 	github.com/libdns/alidns v1.0.7 // indirect
 	github.com/libdns/cloudflare v0.2.2 // indirect
 	github.com/libdns/digitalocean v0.0.0-20250606071607-dfa7af5c2e31 // indirect
+	github.com/libdns/duckdns v0.3.0 // indirect
 	github.com/libdns/godaddy v1.1.0 // indirect
+	github.com/libdns/hetzner/v2 v2.0.1 // indirect
+	github.com/libdns/huaweicloud v1.0.1 // indirect
 	github.com/libdns/libdns v1.1.1 // indirect
 	github.com/libdns/namecheap v1.0.0 // indirect
+	github.com/libdns/porkbun v1.0.1 // indirect
 	github.com/libdns/tencentcloud v1.4.3 // indirect
 	github.com/libdns/vultr/v2 v2.0.4 // indirect
 	github.com/manifoldco/promptui v0.9.0 // indirect

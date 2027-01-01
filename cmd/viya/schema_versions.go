@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-const schemaVersion = 9
+const schemaVersion = 10
 
 // The baseline is idempotent so interrupted upgrades can safely resume. New
 // migrations are transactional and are recorded only after they complete.
@@ -53,6 +53,8 @@ CREATE TABLE provider_checks(provider_id INTEGER PRIMARY KEY REFERENCES dns_prov
 CREATE TABLE IF NOT EXISTS site_error_hours(site_id INTEGER NOT NULL REFERENCES proxy_hosts(id) ON DELETE CASCADE,hour INTEGER NOT NULL,status INTEGER NOT NULL,count INTEGER NOT NULL,PRIMARY KEY(site_id,hour,status));
 CREATE INDEX IF NOT EXISTS idx_site_error_hours_hour ON site_error_hours(hour);`},
 		{9, "retire file service sites", `DELETE FROM proxy_hosts WHERE type='files';`},
+		{10, "l4 proxy protocol and scoped api tokens", `CREATE TABLE IF NOT EXISTS api_tokens(id INTEGER PRIMARY KEY,name TEXT NOT NULL,token_prefix TEXT NOT NULL,token_hash BLOB NOT NULL UNIQUE,scopes_json TEXT NOT NULL,created_by TEXT NOT NULL,expires_at INTEGER NOT NULL DEFAULT 0,last_used_at INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS idx_api_tokens_expiry ON api_tokens(expires_at);`},
 	}
 	for _, m := range migrations {
 		if m.version <= current {

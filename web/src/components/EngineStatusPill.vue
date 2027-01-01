@@ -54,6 +54,70 @@ const stage = ref("");
 const error = ref("");
 const warning = ref("");
 const message = ref("");
+const offlineFile = ref<File | null>(null);
+const offlineSha = ref("");
+const offlineTag = ref("");
+function onOfflineCaddyFile(e: Event) {
+  const el = e.target as HTMLInputElement;
+  offlineFile.value = el.files?.[0] || null;
+}
+async function runOfflineUpload() {
+  if (!canAct.value || !offlineFile.value) return;
+  busy.value = true;
+  error.value = "";
+  warning.value = "";
+  message.value = "";
+  progress.value = 10;
+  stage.value = t("正在上传离线核心包");
+  const prior = await fetchProgressSnapshot();
+  const initialRunId = Number(prior?.run_id) || 0;
+  pollTimer = setInterval(() => void pollProgress(initialRunId), 600);
+  const fd = new FormData();
+  fd.append("file", offlineFile.value);
+  if (offlineSha.value.trim()) fd.append("sha256", offlineSha.value.trim());
+  if (offlineTag.value.trim()) fd.append("tag", offlineTag.value.trim());
+  try {
+    let r: Response | undefined;
+    try {
+      r = await apiFetch("/api/v1/caddy/engine/upload", {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrfToken.value },
+        body: fd,
+        signal: controller.signal,
+      });
+    } catch (e) {
+      if (!(e instanceof TypeError) || !alive) throw e;
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined; }
+      await recoverAfterProxyRestart(initialRunId);
+      return;
+    }
+    const data = await r.json().catch(() => null);
+    if (!alive) return;
+    if (!r.ok) {
+      if (isRecoverableProxyDisconnect(r.status, data)) {
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined; }
+        await recoverAfterProxyRestart(initialRunId);
+        return;
+      }
+      const errMsg = data && typeof data === "object" && "error" in data ? String((data as { error?: unknown }).error || "") : "";
+      throw Error(t(errMsg) || t("操作失败"));
+    }
+    const payload = (data && typeof data === "object" ? data : {}) as { warning?: string };
+    warning.value = payload.warning ? t(payload.warning) : "";
+    progress.value = 100;
+    stage.value = t("Caddy 核心已就绪");
+    message.value = t("Caddy 核心已就绪");
+    showToast(t("Caddy 核心已就绪"));
+    caddyInstalled.value = true;
+    offlineFile.value = null;
+    await refreshHealthAndStatus();
+  } catch (e) {
+    if (alive) error.value = e instanceof Error ? t(e.message) : t("操作失败");
+  } finally {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined; }
+    if (alive) busy.value = false;
+  }
+}
 let pollTimer: ReturnType<typeof setInterval> | undefined;
 let pollBusy = false;
 let alive = true;
@@ -424,6 +488,17 @@ onBeforeUnmount(() => {
           {{ t("安装或更新仅重启 Caddy 进程，面板保持在线；若新核心启动失败将自动回滚。") }}
         </p>
 
+        <details v-if="status?.can_manage && !readOnly" class="settings-release-notes engine-notes">
+          <summary>{{ t("离线上传 Caddy 核心") }}</summary>
+          <div class="offline-upload-box">
+            <input type="file" :disabled="busy" @change="onOfflineCaddyFile" />
+            <input v-model="offlineTag" type="text" :placeholder="t('可选：版本标签（如 caddy-v2.11.7-r2）')" :disabled="busy" autocomplete="off" spellcheck="false" />
+            <input v-model="offlineSha" type="text" :placeholder="t('可选：SHA-256 校验值')" :disabled="busy" autocomplete="off" spellcheck="false" />
+            <button type="button" class="secondary" :disabled="!offlineFile || busy" @click="runOfflineUpload">
+              <Download :size="14" />{{ t("上传并应用核心") }}
+            </button>
+          </div>
+        </details>
         <details v-if="status?.notes" class="settings-release-notes engine-notes">
           <summary>{{ t("更新说明") }}</summary>
           <pre>{{ status.notes }}</pre>
@@ -517,6 +592,18 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   background: var(--accent-soft, rgba(37, 99, 235, 0.12));
   color: var(--accent, #2563eb);
+}
+.offline-upload-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.offline-upload-box input[type="text"] {
+  width: 100%;
+}
+.offline-upload-box button {
+  align-self: flex-start;
 }
 
 .engine-modal {

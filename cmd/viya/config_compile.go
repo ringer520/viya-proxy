@@ -420,21 +420,25 @@ func (a *App) compileConfig(ctx context.Context) ([]byte, error) {
 		// to invoke sudo or modify the host's trust stores during config reloads.
 		apps["pki"] = map[string]any{"certificate_authorities": map[string]any{"local": map[string]any{"install_trust": false}}}
 	}
-	l4Rows, err := a.db.QueryContext(ctx, `SELECT id,name,listen_address,listen_port,upstream,protocol FROM layer4_rules WHERE enabled=1 ORDER BY listen_port,id`)
+	l4Rows, err := a.db.QueryContext(ctx, `SELECT id,name,listen_address,listen_port,upstream,protocol,proxy_protocol FROM layer4_rules WHERE enabled=1 ORDER BY listen_port,id`)
 	if err != nil {
 		return nil, err
 	}
 	l4Servers := map[string]any{}
 	for l4Rows.Next() {
 		var rule Layer4Rule
-		if err := l4Rows.Scan(&rule.ID, &rule.Name, &rule.ListenAddress, &rule.ListenPort, &rule.Upstream, &rule.Protocol); err != nil {
+		if err := l4Rows.Scan(&rule.ID, &rule.Name, &rule.ListenAddress, &rule.ListenPort, &rule.Upstream, &rule.Protocol, &rule.ProxyProtocol); err != nil {
 			l4Rows.Close()
 			return nil, err
 		}
 		for _, protocol := range l4Protocols(rule.Protocol) {
 			serverName := fmt.Sprintf("viya_%s_%d", protocol, rule.ID)
 			listen := fmt.Sprintf("%s/%s", protocol, net.JoinHostPort(rule.ListenAddress, strconv.Itoa(rule.ListenPort)))
-			l4Servers[serverName] = map[string]any{"listen": []string{listen}, "routes": []any{map[string]any{"handle": []any{map[string]any{"handler": "proxy", "upstreams": []any{map[string]any{"dial": []string{l4Dial(protocol, rule.Upstream)}}}}}}}}
+			proxyHandler := map[string]any{"handler": "proxy", "upstreams": []any{map[string]any{"dial": []string{l4Dial(protocol, rule.Upstream)}}}}
+			if protocol == "tcp" && (rule.ProxyProtocol == "v1" || rule.ProxyProtocol == "v2") {
+				proxyHandler["proxy_protocol"] = rule.ProxyProtocol
+			}
+			l4Servers[serverName] = map[string]any{"listen": []string{listen}, "routes": []any{map[string]any{"handle": []any{proxyHandler}}}}
 		}
 	}
 	if err := l4Rows.Err(); err != nil {

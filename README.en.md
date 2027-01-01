@@ -96,12 +96,12 @@ sudo systemctl restart viya
 | Area | What it does |
 | --- | --- |
 | Web services | Reverse proxy, static site (with built-in file manager, batch delete and **SPA fallback**) and URL redirect; managed per HTTP/HTTPS listener with path matching, **SSE streaming**, upstream tuning (including skipping TLS verification for self-signed upstreams), cloning and enable/disable |
-| TLS certificates | Issuance and auto-renewal, progress, custom upload; sites can reuse a matching wildcard certificate |
+| TLS certificates | Issuance and auto-renewal, progress, custom upload; sites can reuse a matching wildcard certificate; **internal CA root certificate download with multi-OS trust guide** |
 | Dynamic DNS | A / AAAA / CNAME; follow the interface or pin an address, scheduled and manual updates; a pinned address that disappears is reported, not silently replaced |
-| DNS credentials | Cloudflare, DNSPod, Alibaba Cloud and others; encrypted at rest with a separate master key |
-| TCP / UDP forwarding | Single- or dual-protocol rules with 30-day connection and traffic stats, counted separately from web traffic |
-| Access control | IP/CIDR bans, access rules with lockout protection, login throttling, automatic banning, security headers and **config change audit** |
-| Operations | **Standalone Caddy core install/update with automatic rollback (including Docker persistence)**, low-latency resource monitoring, access and program logs, traffic trends up to 90 days, encrypted config export/import and automatic recovery points (keeps 5) |
+| DNS credentials | **11 providers** (Cloudflare, DNSPod, Alibaba Cloud, Huawei Cloud, GoDaddy, Namecheap, DigitalOcean, Vultr, DuckDNS, Porkbun, Hetzner); encrypted at rest with a separate master key |
+| TCP / UDP forwarding | Single- or dual-protocol rules with **TCP PROXY Protocol (v1 / v2)** and 30-day connection and traffic stats, counted separately from web traffic |
+| Access control | IP/CIDR bans (with **one-click ban from access logs and duration presets**), access rules with lockout protection, login throttling, automatic banning, security headers, **config change audit** and **scoped API tokens** |
+| Operations | **Standalone Caddy core install/update with automatic rollback (Docker persistence & offline upload upgrades)**, **panel offline archive upgrades**, **9 alert channels** (Feishu, DingTalk, WeCom, Telegram, Discord, Bark, ntfy, Gotify, Webhook), **Prometheus `/api/v1/metrics`**, low-latency resource monitoring, access and program logs, traffic trends up to 90 days, encrypted config export/import, automatic recovery points (keeps 5) with **pre-rollback diff & redacted Caddy JSON preview** |
 | Accounts and UI | Multi-admin and read-only accounts, Chinese/English, six base themes plus three anime themes |
 
 ## Screenshots
@@ -145,7 +145,7 @@ curl -fsSL https://ghproxy.net/https://raw.githubusercontent.com/ringer520/viya-
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | GH_PROXY=https://gh-proxy.com/ sh
 ```
 
-The installer verifies release SHA-256 checksums, creates a systemd service and enables it at boot. Fresh installs include the trimmed Caddy engine (~17 MB) by default, while routine panel packages (~7 MB) and Caddy engine builds are released independently. `v0.9.0` serves as a transition release that still bundles the trimmed Caddy binary so existing `<= v0.8.0` installs can web self-update directly; subsequent routine panel updates replace only the Viya binary without re-downloading Caddy. **Non-downgrade protection** ensures that re-running the installer or upgrading offline preserves any newer Caddy core already installed. Missing-core installation, standalone Caddy updates, and repairs are managed from the top-right **"Engine healthy"** status pill in the panel (restarting only the Caddy process while the panel stays online, with automatic rollback if startup fails). It needs `curl` or `wget`, `tar`, `python3` (3.6+) and system CA certificates, and will try to install missing dependencies with the system package manager. Before fetching large archives the installer samples 512 KiB from every route, orders them by measured throughput, switches source as soon as the average drops below 120 KB/s over 15 seconds, and only falls back to an unthrottled long download when every route is that slow. Running it as a normal user works too: it re-runs itself through `sudo`.
+The installer verifies release SHA-256 checksums, creates a systemd service and enables it at boot. Fresh installs include the trimmed Caddy engine (~17 MB) by default, while routine panel packages (~7 MB) and Caddy engine builds are released independently. `v0.9.0` serves as a transition release that still bundles the trimmed Caddy binary so existing `<= v0.8.0` installs can web self-update directly; subsequent routine panel updates replace only the Viya binary without re-downloading Caddy. **Non-downgrade protection** ensures that re-running the installer or upgrading offline preserves any newer Caddy core already installed. Missing-core installation, standalone Caddy updates, and repairs are managed from the top-right **"Engine healthy"** status pill in the panel (restarting only the Caddy process while the panel stays online, with automatic rollback if startup fails). It needs `curl` or `wget`, `tar`, `python3` (3.6+) and system CA certificates, and will try to install missing dependencies with the system package manager. Before fetching large archives the installer samples 256 KiB from every route and orders them by measured throughput; low-speed abort is disabled by default so slow links keep downloading, switching source only after 45 seconds of zero bytes transferred and resuming in place on transient drops. Running it as a normal user works too: it re-runs itself through `sudo`.
 
 <details>
 <summary>Port conflicts, firewall and pinning a version</summary>
@@ -161,7 +161,7 @@ With a host firewall enabled, allow the panel TCP port from your LAN as well as 
 Pin a release:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v0.10.1 sh
+curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v1.0.0 sh
 ```
 
 You can also override the Caddy engine tag or skip downloading Caddy when `/opt/viya/bin/caddy` is already installed:
@@ -269,7 +269,7 @@ Pin a version and port:
 
 ```sh
 wget -O /tmp/viya-install.sh https://raw.githubusercontent.com/ringer520/viya-proxy/main/deploy/install-openwrt.sh
-VERSION=v0.10.1 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
+VERSION=v1.0.0 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
 ```
 
 Requires `curl` or `wget`, `tar`, `sha256sum`, `netstat`, UCI and HTTPS CA certificates (`ca-bundle` on opkg systems, `ca-certificates` on apk systems). `/opt` must be persistent or an attached external volume; routine panel updates need roughly 48 MiB free in `/tmp`, and initial Caddy engine download needs roughly 96 MiB. The installer never opens WAN ports on its own. On low-memory routers, prefer external storage or a separate Linux host.

@@ -77,6 +77,7 @@ function l4Endpoint(rule: Layer4Rule) {
         :events="siteLogs[viewingLogSite.id]?.events || []"
         :loading="siteLogs[viewingLogSite.id]?.loading"
         :error="siteLogs[viewingLogSite.id]?.error"
+        :site-domain="viewingLogSite.domain"
       />
       <div class="modal-actions">
         <button class="secondary" @click="viewingLogSite = null">

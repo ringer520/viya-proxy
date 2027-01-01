@@ -81,6 +81,7 @@ export type Layer4Rule = {
   listen_port: number;
   upstream_address: string;
   protocol: string;
+  proxy_protocol?: "" | "v1" | "v2";
   enabled: boolean;
   version: number;
 };

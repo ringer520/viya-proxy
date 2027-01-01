@@ -521,7 +521,7 @@ if [ -n "$CADDY_ENGINE_TAG" ]; then
 elif [ -s "$TASK_TMPDIR/$PKG/CADDY_ENGINE_TAG" ]; then
   CADDY_ENGINE_TAG=$(tr -d ' \r\n' < "$TASK_TMPDIR/$PKG/CADDY_ENGINE_TAG")
 fi
-[ -n "$CADDY_ENGINE_TAG" ] || CADDY_ENGINE_TAG="caddy-v2.11.7-r1"
+[ -n "$CADDY_ENGINE_TAG" ] || CADDY_ENGINE_TAG="caddy-v2.11.7-r2"
 
 # Viya releases ship only the panel (~7 MB). Download the decoupled Caddy
 # engine on demand when installing fresh or when a newer engine tag is needed;

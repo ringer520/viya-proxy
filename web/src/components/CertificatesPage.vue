@@ -1,13 +1,79 @@
 <script setup lang="ts">
+import { onActivated, onMounted, ref } from "vue";
 import ResourceUsage from "./ResourceUsage.vue";
-import { Copy, Pencil, Plus, ShieldCheck, Trash2 } from "@lucide/vue";
+import { Copy, Download, Pencil, Plus, ShieldCheck, Trash2 } from "@lucide/vue";
+import { apiFetch } from "../api";
+import { copyText } from "../clipboard";
 import { t } from "../i18n";
-import { deleteBusy, hasListFilter, readOnly } from "../composables/useState";
+import { deleteBusy, hasListFilter, readOnly, showToast } from "../composables/useState";
 
 import { automaticCertificates, certError, certForm, openManagedCert, removeAutomaticCert, removeCert, removeManagedCert, showCert, visibleCerts, visibleManagedCerts } from "../composables/useCertificates";
+
+interface InternalCAInfo {
+  available: boolean;
+  subject?: string;
+  not_after?: string;
+  sha256_fingerprint?: string;
+  internal_domains: string[];
+}
+const internalCA = ref<InternalCAInfo | null>(null);
+async function loadInternalCA() {
+  try {
+    const r = await apiFetch("/api/v1/certificates/internal-ca");
+    if (r.ok) internalCA.value = (await r.json()) as InternalCAInfo;
+  } catch { /* ignore */ }
+}
+async function copyFingerprint() {
+  if (!internalCA.value?.sha256_fingerprint) return;
+  await copyText(internalCA.value.sha256_fingerprint);
+  showToast(t("已复制指纹"));
+}
+onMounted(() => void loadInternalCA());
+onActivated(() => void loadInternalCA());
 </script>
 
 <template>
+      <section
+        v-if="internalCA && (internalCA.available || internalCA.internal_domains.length)"
+        class="panel internal-ca-panel"
+      >
+        <div class="panel-head">
+          <div>
+            <h2>{{ t("内网 CA 根证书") }}</h2>
+            <p>{{ t("使用内部自签 HTTPS 的局域网站点需在客户端信任此根证书（仅含公钥，不含私钥）。") }}</p>
+          </div>
+          <a
+            v-if="internalCA.available"
+            class="secondary"
+            href="/api/v1/certificates/internal-ca/root.crt"
+            download="viya-local-root-ca.crt"
+          >
+            <Download :size="15" />{{ t("下载根证书") }}
+          </a>
+        </div>
+        <div v-if="internalCA.available" class="host-main">
+          <p v-if="internalCA.subject"><strong>{{ t("签发主体：") }}</strong><code>{{ internalCA.subject }}</code></p>
+          <p v-if="internalCA.not_after"><strong>{{ t("有效期至：") }}</strong>{{ new Date(internalCA.not_after).toLocaleString() }}</p>
+          <p v-if="internalCA.sha256_fingerprint" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong>SHA-256：</strong>
+            <code style="word-break:break-all">{{ internalCA.sha256_fingerprint }}</code>
+            <button type="button" class="icon-btn" :aria-label="t('复制指纹')" @click="copyFingerprint"><Copy :size="14" /></button>
+          </p>
+          <p v-if="internalCA.internal_domains.length">
+            <strong>{{ t("关联域名：") }}</strong>{{ internalCA.internal_domains.join(", ") }}
+          </p>
+          <details class="op-disclosure">
+            <summary>{{ t("各系统安装信任说明") }}</summary>
+            <p class="auth-hint">Windows：{{ t("双击 viya-local-root-ca.crt → 安装证书 → 本地计算机 → 受信任的根证书颁发机构。") }}</p>
+            <p class="auth-hint">macOS：{{ t("双击导入钥匙串 → 找到 Caddy Local Authority → 信任 → 始终信任。") }}</p>
+            <p class="auth-hint">Linux (Debian/Ubuntu)：<code>sudo cp viya-local-root-ca.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates</code></p>
+            <p class="auth-hint">iOS / iPadOS：{{ t("安装描述文件后，在设置 → 通用 → 关于本机 → 证书信任设置中启用完全信任。") }}</p>
+          </details>
+        </div>
+        <p v-else class="empty-state">
+          {{ t("已配置内部 HTTPS 站点，但 Caddy 尚未生成根证书；请先应用配置并等待引擎就绪后刷新。") }}
+        </p>
+      </section>
       <section
 
         class="panel managed-cert-panel"

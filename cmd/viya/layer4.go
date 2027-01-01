@@ -14,7 +14,7 @@ import (
 )
 
 func (a *App) listLayer4Rules(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.QueryContext(r.Context(), `SELECT id,name,listen_address,listen_port,upstream,protocol,enabled,version FROM layer4_rules ORDER BY listen_port,protocol`)
+	rows, err := a.db.QueryContext(r.Context(), `SELECT id,name,listen_address,listen_port,upstream,protocol,proxy_protocol,enabled,version FROM layer4_rules ORDER BY listen_port,protocol`)
 	if err != nil {
 		fail(w, 500, errors.New("无法读取端口转发规则"))
 		return
@@ -24,7 +24,7 @@ func (a *App) listLayer4Rules(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var v Layer4Rule
 		var enabled int
-		if err := rows.Scan(&v.ID, &v.Name, &v.ListenAddress, &v.ListenPort, &v.Upstream, &v.Protocol, &enabled, &v.Version); err != nil {
+		if err := rows.Scan(&v.ID, &v.Name, &v.ListenAddress, &v.ListenPort, &v.Upstream, &v.Protocol, &v.ProxyProtocol, &enabled, &v.Version); err != nil {
 			fail(w, 500, errors.New("无法读取端口转发规则"))
 			return
 		}
@@ -64,6 +64,15 @@ func validateLayer4Rule(v *Layer4Rule) error {
 	case "tcp", "udp", "both":
 	default:
 		return errors.New("协议只能是 TCP、UDP 或两者")
+	}
+	v.ProxyProtocol = strings.ToLower(strings.TrimSpace(v.ProxyProtocol))
+	switch v.ProxyProtocol {
+	case "", "v1", "v2":
+	default:
+		return errors.New("PROXY Protocol 版本无效，仅支持 v1 或 v2")
+	}
+	if v.ProxyProtocol != "" && v.Protocol != "tcp" {
+		return errors.New("PROXY Protocol 仅支持 TCP 协议")
 	}
 	v.Upstream = strings.TrimSpace(v.Upstream)
 	host, port, err := net.SplitHostPort(v.Upstream)
@@ -107,13 +116,13 @@ func (a *App) saveLayer4Rule(w http.ResponseWriter, r *http.Request, id int64, c
 	var result int64
 	var err error
 	if create {
-		res, e := a.db.ExecContext(r.Context(), `INSERT INTO layer4_rules(name,listen_address,listen_port,upstream,protocol,enabled) VALUES(?,?,?,?,?,?)`, v.Name, v.ListenAddress, v.ListenPort, v.Upstream, v.Protocol, boolInt(v.Enabled))
+		res, e := a.db.ExecContext(r.Context(), `INSERT INTO layer4_rules(name,listen_address,listen_port,upstream,protocol,proxy_protocol,enabled) VALUES(?,?,?,?,?,?,?)`, v.Name, v.ListenAddress, v.ListenPort, v.Upstream, v.Protocol, v.ProxyProtocol, boolInt(v.Enabled))
 		err = e
 		if err == nil {
 			result, _ = res.LastInsertId()
 		}
 	} else {
-		res, e := a.db.ExecContext(r.Context(), `UPDATE layer4_rules SET name=?,listen_address=?,listen_port=?,upstream=?,protocol=?,enabled=?,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND version=?`, v.Name, v.ListenAddress, v.ListenPort, v.Upstream, v.Protocol, boolInt(v.Enabled), id, v.Version)
+		res, e := a.db.ExecContext(r.Context(), `UPDATE layer4_rules SET name=?,listen_address=?,listen_port=?,upstream=?,protocol=?,proxy_protocol=?,enabled=?,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND version=?`, v.Name, v.ListenAddress, v.ListenPort, v.Upstream, v.Protocol, v.ProxyProtocol, boolInt(v.Enabled), id, v.Version)
 		err = e
 		if err == nil {
 			n, _ := res.RowsAffected()

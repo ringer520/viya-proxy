@@ -242,7 +242,7 @@ if [ -n "$CADDY_ENGINE_TAG" ];then
 elif [ -s "$PKG_ROOT/CADDY_ENGINE_TAG" ];then
  CADDY_ENGINE_TAG=$(tr -d ' \r\n' < "$PKG_ROOT/CADDY_ENGINE_TAG")
 fi
-[ -n "$CADDY_ENGINE_TAG" ] || CADDY_ENGINE_TAG='caddy-v2.11.7-r1'
+[ -n "$CADDY_ENGINE_TAG" ] || CADDY_ENGINE_TAG='caddy-v2.11.7-r2'
 INSTALLED_CADDY_TAG=''
 [ ! -r /opt/viya/bin/.caddy-engine-version ] || INSTALLED_CADDY_TAG=$(tr -d ' \r\n' < /opt/viya/bin/.caddy-engine-version 2>/dev/null || true)
 EXISTING_CADDY=0

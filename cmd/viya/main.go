@@ -102,6 +102,7 @@ type Layer4Rule struct {
 	ListenPort    int             `json:"listen_port"`
 	Upstream      string          `json:"upstream_address"`
 	Protocol      string          `json:"protocol"`
+	ProxyProtocol string          `json:"proxy_protocol,omitempty"`
 	Enabled       bool            `json:"enabled"`
 	Version       int64           `json:"version"`
 }

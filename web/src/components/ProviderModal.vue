@@ -7,6 +7,7 @@ import {
   originalProviderType,
   providerError,
   providerFields,
+  providerOptionalFields,
   providerForm,
   saveProvider,
   showProvider,
@@ -26,10 +27,16 @@ const fieldLabels: Record<string, string> = {
   secret_key: "SecretKey",
   access_key_id: "AccessKey ID",
   access_key_secret: "AccessKey Secret",
+  secret_access_key: "Secret Access Key",
+  api_secret_key: "API Secret Key",
+  region_id: "Region ID（可选）",
   api_key: "API Key",
   user: "用户名",
   auth_token: "API Token",
 };
+function isOptionalField(field: string) {
+  return (providerOptionalFields[providerForm.value.provider_type] || []).includes(field);
+}
 const credentialsRequired = computed(() => {
   if (editingProviderID.value === null) return true;
   if (providerForm.value.provider_type !== originalProviderType.value) return true;
@@ -37,7 +44,7 @@ const credentialsRequired = computed(() => {
   return fields.some((f) => Boolean(providerForm.value.credentials[f]?.trim()));
 });
 
-const publicFields = new Set(["user", "secret_id", "access_key_id"]);
+const publicFields = new Set(["user", "secret_id", "access_key_id", "region_id"]);
 
 function fieldLabel(field: string) {
   const raw = fieldLabels[field];
@@ -52,6 +59,14 @@ const namePlaceholder = computed(() => {
       return t("我的腾讯云 DNSPod");
     case "alidns":
       return t("我的阿里云 DNS");
+    case "huaweicloud":
+      return t("我的华为云 DNS");
+    case "duckdns":
+      return t("我的 DuckDNS");
+    case "porkbun":
+      return t("我的 Porkbun");
+    case "hetzner":
+      return t("我的 Hetzner DNS");
     default:
       return t("我的 DNS 凭据");
   }
@@ -97,10 +112,14 @@ const namePlaceholder = computed(() => {
           <option value="cloudflare">Cloudflare</option>
           <option value="tencentcloud">{{ t("腾讯云 DNSPod") }}</option>
           <option value="alidns">{{ t("阿里云 DNS") }}</option>
+          <option value="huaweicloud">{{ t("华为云 DNS") }}</option>
           <option value="godaddy">GoDaddy</option>
           <option value="namecheap">Namecheap</option>
           <option value="digitalocean">DigitalOcean</option>
           <option value="vultr">Vultr</option>
+          <option value="duckdns">DuckDNS</option>
+          <option value="porkbun">Porkbun</option>
+          <option value="hetzner">Hetzner DNS</option>
         </select></label
       ><label
         v-for="field in providerFields[providerForm.provider_type]"
@@ -110,12 +129,13 @@ const namePlaceholder = computed(() => {
           <input
             v-model="providerForm.credentials[field]"
             :type="publicFields.has(field) || revealedFields[field] ? 'text' : 'password'"
+            :placeholder="field === 'region_id' ? 'cn-south-1' : ''"
             autocomplete="off"
             autocapitalize="none"
             spellcheck="false"
             data-lpignore="true"
             data-1p-ignore="true"
-            :required="credentialsRequired"
+            :required="credentialsRequired && !isOptionalField(field)"
           />
           <button
             v-if="!publicFields.has(field)"

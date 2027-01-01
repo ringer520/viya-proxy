@@ -8,6 +8,8 @@ import { confirmDeletion, deletePrompt } from '../composables/useState'
 import LanguagePicker from './LanguagePicker.vue'
 import SettingsVersionPanel from './SettingsVersionPanel.vue'
 import StorageSettings from './StorageSettings.vue'
+import AlertChannelsPanel from './AlertChannelsPanel.vue'
+import ApiTokensPanel from './ApiTokensPanel.vue'
 import { animeThemes } from '../animeThemes'
 import type { ThemeChoice } from '../types'
 const theme=defineModel<ThemeChoice>('theme',{required:true})
@@ -38,9 +40,7 @@ const usernameForm=ref({username:props.username,password:''})
 type PanelUser={id:number;username:string;role:'admin'|'viewer';created_at:string}
 const users=ref<PanelUser[]>([]),userForm=ref({username:'',password:'',role:'viewer'})
 const userBusy=ref(false),userError=ref(''),userNote=ref(''),usersReady=ref(false)
-const alertForm=ref({enabled:false,webhook_url:'',notify_recovery:false}),alertSaved=ref(''),alertReady=ref(false)
-const alertBusy=ref(false),alertError=ref(''),alertNote=ref('')
-const alertDirty=computed(()=>alertReady.value && JSON.stringify(alertForm.value)!==alertSaved.value)
+const alertBusy=ref(false),alertDirty=ref(false)
 const accessForm=ref({block_public_ip_host:false,hosts:'',ips:'',https_only:false}),accessSaved=ref(''),accessReady=ref(false),accessCurrent=ref({host:'',ip:''})
 const accessBusy=ref(false),accessError=ref(''),accessNote=ref('')
 const accessDirty=computed(()=>accessReady.value && JSON.stringify(accessForm.value)!==accessSaved.value)
@@ -83,27 +83,6 @@ async function removeUser(user:PanelUser){
  try{const response=await apiFetch(`/api/v1/users/${user.id}`,{method:'DELETE',headers:{'X-CSRF-Token':props.csrf}});const data=await response.json().catch(()=>({}));if(!response.ok)throw Error(t(data.error)||t('删除失败'));userNote.value=t('账号已删除');await loadUsers()}
  catch(e){userError.value=e instanceof Error?t(e.message):t('删除失败')}
  finally{userBusy.value=false}
-}
-async function loadAlerts(){
- if(!admin.value)return
- alertError.value=''
- try{const response=await apiFetch('/api/v1/alert-settings',{signal:reads.signal});if(!response.ok)throw Error(t('读取通知设置失败'));const data=await response.json();if(!mounted)return;alertForm.value={enabled:!!data.enabled,webhook_url:typeof data.webhook_url==='string'?data.webhook_url:'',notify_recovery:!!data.notify_recovery};alertSaved.value=JSON.stringify(alertForm.value);alertReady.value=true}
- catch(e){if(mounted)alertError.value=e instanceof Error?t(e.message):t('读取通知设置失败')}
-}
-async function saveAlerts(){
- if(!admin.value||locked.value||!alertReady.value||!alertDirty.value)return
- alertBusy.value=true;alertError.value='';alertNote.value=''
- const draft={...alertForm.value,webhook_url:alertForm.value.webhook_url.trim()}
- try{const response=await apiFetch('/api/v1/alert-settings',{method:'PUT',headers:{'Content-Type':'application/json','X-CSRF-Token':props.csrf},body:JSON.stringify(draft)});const data=await response.json().catch(()=>({}));if(!response.ok)throw Error(t(data.error)||t('保存失败'));alertForm.value=draft;alertSaved.value=JSON.stringify(draft);alertNote.value=t('通知设置已保存')}
- catch(e){alertError.value=e instanceof Error?t(e.message):t('保存失败')}
- finally{alertBusy.value=false}
-}
-async function testAlerts(){
- if(!admin.value||locked.value||!alertReady.value||alertDirty.value||!JSON.parse(alertSaved.value).enabled)return
- alertBusy.value=true;alertError.value='';alertNote.value=''
- try{const response=await apiFetch('/api/v1/alert-settings/test',{method:'POST',headers:{'X-CSRF-Token':props.csrf}});const data=await response.json().catch(()=>({}));if(!response.ok)throw Error(t(data.error)||t('发送失败'));alertNote.value=t('测试通知已发送，请检查接收端')}
- catch(e){alertError.value=e instanceof Error?t(e.message):t('发送失败')}
- finally{alertBusy.value=false}
 }
 function splitRules(raw:string){return raw.split(/[\n,]/).map(item=>item.trim()).filter(Boolean)}
 async function loadAccess(){
@@ -154,7 +133,7 @@ watch(port,()=>{restartConfirmed.value=false})
 watch(()=>props.username,value=>{usernameForm.value={username:value,password:''}})
 watch(()=>[props.error,props.message],async values=>{if(values.some(Boolean)){await nextTick();body.value?.scrollTo({top:0})}})
 let previousFocus:HTMLElement|null=null,previousOverflow=''
-onMounted(()=>{previousFocus=document.activeElement as HTMLElement;previousOverflow=document.body.style.overflow;document.body.style.overflow='hidden';root.value?.focus();window.addEventListener('beforeunload',beforeUnload);void loadUsers();void loadAlerts();void loadAccess()})
+onMounted(()=>{previousFocus=document.activeElement as HTMLElement;previousOverflow=document.body.style.overflow;document.body.style.overflow='hidden';root.value?.focus();window.addEventListener('beforeunload',beforeUnload);void loadUsers();void loadAccess()})
 onBeforeUnmount(()=>{mounted=false;reads.abort();window.removeEventListener('beforeunload',beforeUnload);document.body.style.overflow=previousOverflow;if(previousFocus?.isConnected)previousFocus.focus()})
 const themeOptions=[
  {id:'system',label:t('跟随系统'),hint:t('随系统深浅切换'),base:'linear-gradient(135deg,#f4f6f9 0 50%,#10151e 50% 100%)',accent:'#91b4fb'},
@@ -236,11 +215,11 @@ const themeOptions=[
           <details class="settings-disclosure"><summary>{{t('修改密码')}}<ChevronRight :size="15"/></summary><form @input.capture="markEdited('password',$event)" @change.capture="markEdited('password',$event)" autocomplete="off" @submit.prevent="submitPassword"><div class="drawer-input-label"><label for="settings-current-password">{{t('当前密码')}}</label><div class="credential-input-wrap"><input id="settings-current-password" v-model="password.current" :type="showPwd.current?'text':'password'" autocomplete="current-password" required :disabled="locked||loading" @keydown="checkCapsLock" @keyup="checkCapsLock" @blur="capsLockOn=false"/><button type="button" class="icon-btn credential-toggle" :aria-label="showPwd.current?t('隐藏密码'):t('显示密码')" @click="showPwd.current=!showPwd.current"><EyeOff v-if="showPwd.current" :size="15"/><Eye v-else :size="15"/></button></div></div><div class="drawer-input-label"><label for="settings-next-password">{{t('新密码')}}</label><div class="credential-input-wrap"><input id="settings-next-password" v-model="password.next" :type="showPwd.next?'text':'password'" autocomplete="new-password" minlength="8" maxlength="72" required :disabled="locked||loading" @keydown="checkCapsLock" @keyup="checkCapsLock" @blur="capsLockOn=false"/><button type="button" class="icon-btn credential-toggle" :aria-label="showPwd.next?t('隐藏密码'):t('显示密码')" @click="showPwd.next=!showPwd.next"><EyeOff v-if="showPwd.next" :size="15"/><Eye v-else :size="15"/></button></div></div><div class="drawer-input-label"><label for="settings-confirm-password">{{t('确认新密码')}}</label><div class="credential-input-wrap"><input id="settings-confirm-password" v-model="password.confirm" :type="showPwd.confirm?'text':'password'" autocomplete="new-password" minlength="8" maxlength="72" required :disabled="locked||loading" @keydown="checkCapsLock" @keyup="checkCapsLock" @blur="capsLockOn=false"/><button type="button" class="icon-btn credential-toggle" :aria-label="showPwd.confirm?t('隐藏密码'):t('显示密码')" @click="showPwd.confirm=!showPwd.confirm"><EyeOff v-if="showPwd.confirm" :size="15"/><Eye v-else :size="15"/></button></div></div><p v-if="capsLockOn" class="drawer-field-help">{{t('已开启大写锁定 (Caps Lock)')}}</p><p v-if="password.confirm&&password.next!==password.confirm" class="settings-alert">{{t('两次输入的密码不一致')}}</p><p class="drawer-field-help">{{t('至少 8 位。修改成功后其他会话退出，当前会话保留。')}}</p><button class="primary" :disabled="locked||loading||(!!password.confirm&&password.next!==password.confirm)">{{t('修改密码')}}</button></form></details>
           <div v-if="admin" class="settings-group settings-user-group"><h4>{{t('面板账号')}}</h4><p v-if="userError" class="settings-alert" role="alert">{{userError}}</p><p v-if="userNote" class="settings-notice success" role="status">{{userNote}}</p><button v-if="!usersReady&&userError" type="button" class="secondary" @click="loadUsers">{{t('重试')}}</button><ul class="settings-user-list"><li v-for="item in users" :key="item.id"><div><strong>{{item.username}}</strong><small>{{item.role==='admin'?t('管理员'):t('只读账号')}}</small></div><template v-if="item.username!==username"><select :value="item.role" :disabled="locked" :aria-label="t('账号权限')+' '+item.username" @change="setUserRole(item,$event)"><option value="admin">{{t('管理员')}}</option><option value="viewer">{{t('只读')}}</option></select><button type="button" class="icon-btn" :disabled="locked" :aria-label="t('删除账号')+' '+item.username" @click="removeUser(item)"><Trash2 :size="15"/></button></template><small v-else>{{t('当前登录')}}</small></li></ul><details class="settings-disclosure"><summary>{{t('添加账号')}}<ChevronRight :size="15"/></summary><form @input.capture="markEdited('user',$event)" @change.capture="markEdited('user',$event)" autocomplete="off" @submit.prevent="addUser"><label class="drawer-input-label">{{t('新账号')}}<input v-model="userForm.username" minlength="3" maxlength="64" pattern="[A-Za-z0-9_.\-]+" autocomplete="off" required :disabled="locked||!usersReady"/></label><div class="drawer-input-label"><label for="settings-new-user-password">{{t('密码')}}</label><div class="credential-input-wrap"><input id="settings-new-user-password" v-model="userForm.password" :type="showPwd.newUser?'text':'password'" autocomplete="new-password" minlength="8" maxlength="72" required :disabled="locked||!usersReady" @keydown="checkCapsLock" @keyup="checkCapsLock" @blur="capsLockOn=false"/><button type="button" class="icon-btn credential-toggle" :aria-label="showPwd.newUser?t('隐藏密码'):t('显示密码')" @click="showPwd.newUser=!showPwd.newUser"><EyeOff v-if="showPwd.newUser" :size="15"/><Eye v-else :size="15"/></button></div></div><p v-if="capsLockOn" class="drawer-field-help">{{t('已开启大写锁定 (Caps Lock)')}}</p><label class="drawer-input-label">{{t('权限')}}<select v-model="userForm.role" :disabled="locked||!usersReady"><option value="viewer">{{t('只读')}}</option><option value="admin">{{t('管理员')}}</option></select></label><button class="primary" :disabled="locked||!usersReady">{{t('添加账号')}}</button></form></details></div>
           <div v-if="admin" class="settings-row"><span><strong>{{t('登录会话')}}</strong><small>{{t('保留当前登录，退出其他设备。')}}</small></span><button type="button" class="secondary" :disabled="locked||loading||sessions===null||sessions<=1" @click="revokeSessions">{{t('退出其他会话')}}</button></div>
+          <ApiTokensPanel :csrf="csrf" :admin="admin" :blocked="locked"/>
         </section>
         <section v-show="tab==='alerts'" id="settings-section-alerts" class="settings-tab-panel" role="tabpanel" aria-labelledby="settings-tab-alerts">
           <div class="settings-section-heading"><h3>{{t('通知')}}</h3><span>{{t('服务器设置 · 保存后生效')}}</span></div>
-          <p v-if="!admin" class="settings-notice">{{t('仅管理员可配置通知渠道和发送测试通知。')}}</p>
-          <form v-else @submit.prevent="saveAlerts"><p v-if="alertError" class="settings-alert" role="alert">{{alertError}}</p><p v-if="alertNote" class="settings-notice success" role="status">{{alertNote}}</p><button v-if="!alertReady&&alertError" class="secondary" type="button" @click="loadAlerts">{{t('重试')}}</button><div class="settings-group settings-rows"><label class="settings-row"><span><strong>{{t('启用通知')}}</strong><small>{{t('通过 Webhook 接收服务异常')}}</small></span><input v-model="alertForm.enabled" class="settings-switch" type="checkbox" role="switch" :disabled="locked||!alertReady"/></label><label class="drawer-input-label">{{t('Webhook 地址')}}<input v-model="alertForm.webhook_url" type="url" autocomplete="off" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="https://" :required="alertForm.enabled" :disabled="locked||!alertReady||!alertForm.enabled"/></label><label class="settings-row"><span><strong>{{t('恢复时也通知')}}</strong><small>{{t('故障消除后再发送一条恢复消息')}}</small></span><input v-model="alertForm.notify_recovery" class="settings-switch" type="checkbox" role="switch" :disabled="locked||!alertReady||!alertForm.enabled"/></label></div><div class="settings-form-actions"><button class="primary" :disabled="locked||!alertReady||!alertDirty">{{alertBusy?t('正在处理…'):t('保存通知设置')}}</button><button class="secondary" type="button" :disabled="locked||!alertReady||alertDirty||!alertForm.enabled" @click="testAlerts">{{t('测试已保存配置')}}</button></div><p v-if="alertDirty" class="drawer-field-help">{{t('保存修改后即可测试通知。')}}</p><details class="settings-disclosure"><summary>{{t('通知范围与发送方式')}}<ChevronRight :size="15"/></summary><div><p class="drawer-field-help">{{t('覆盖上游故障、证书申请失败、DDNS 连续失败、数据目录磁盘接近写满、Caddy 进程退出')}}</p><p class="drawer-field-help">{{t('以 JSON 形式 POST 到该地址，内容为 source / event / title / detail / at。同一事件 10 分钟内只推送一次，避免故障抖动造成刷屏。')}}</p></div></details></form>
+          <AlertChannelsPanel :csrf="csrf" :admin="admin" :blocked="storageBusy||props.busy||userBusy||accessBusy||versionBusy||!!deletePrompt" @busy="alertBusy=$event" @dirty="alertDirty=$event"/>
         </section>
       </div>
       <footer class="settings-drawer-footer"><button type="button" class="primary settings-done" :disabled="locked" @click="close"><Check :size="17"/>{{t('完成')}}</button></footer>

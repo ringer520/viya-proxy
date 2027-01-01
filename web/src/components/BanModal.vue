@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t } from "../i18n";
 import {
-  banError,banPreview,banRiskConfirmed,
+  banDuration,banError,banPreview,banRiskConfirmed,
   banForm,
   banKind,
   editingBanID,
@@ -65,13 +65,22 @@ import { retryApply } from "../composables/useApply";
         }}
       </p>
       <label
+        >{{ t("封禁时长")
+        }}<select v-model.number="banDuration">
+          <option :value="0">{{ editingBanID ? t("保持原到期时间") : t("永久封禁") }}</option>
+          <option :value="3600">{{ t("1 小时") }}</option>
+          <option :value="86400">{{ t("24 小时") }}</option>
+          <option :value="604800">{{ t("7 天") }}</option>
+          <option :value="2592000">{{ t("30 天") }}</option>
+        </select></label
+      ><label
         >{{ t("封禁原因")
         }}<textarea v-model="banForm.reason" rows="2" maxlength="500"
       /></label>
       <p class="auth-hint">
         {{
           t(
-            "默认为永久封禁，需手动解除。保存后立即应用；手动规则不会被自动防护覆盖。",
+            "选择时长后到期自动解除；永久封禁需手动解除。保存后立即应用，手动规则不会被自动防护覆盖。",
           )
         }}
       </p>

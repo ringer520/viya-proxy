@@ -9,6 +9,34 @@ const emit=defineEmits<{busy:[value:boolean];reloadReady:[]}>()
 const identity=ref({commit:'',built_at:'',source:'',schema_version:0})
 const current=ref(''),latest=ref(''),available=ref(false),docker=ref(false),managed=ref(false),notes=ref(''),url=ref('')
 const checking=ref(false),updating=ref(false),expanded=ref(false),error=ref(''),message=ref(''),warning=ref(''),progress=ref(0),stage=ref('')
+const offlineFile=ref<File|null>(null),offlineSha=ref('')
+function onOfflineFile(e:Event){const el=e.target as HTMLInputElement;offlineFile.value=el.files?.[0]||null}
+async function uploadOffline(){
+  if(!offlineFile.value||updating.value||props.blocked||props.role!=='admin'||!managed.value||docker.value)return
+  updating.value=true;emit('busy',true);expanded.value=true;error.value='';message.value='';rememberWarning('');progress.value=10;stage.value=t('正在上传离线更新包');restarting=false
+  const fd=new FormData();fd.append('file',offlineFile.value);if(offlineSha.value.trim())fd.append('sha256',offlineSha.value.trim())
+  poll=setInterval(()=>void pollProgress(),600)
+  try{
+    let response:Response|undefined
+    try{response=await apiFetch('/api/v1/version/update/upload',{method:'POST',headers:{'X-CSRF-Token':props.csrf},body:fd,signal:requests.signal})}
+    catch(e){if(!(e instanceof TypeError)||!alive)throw e;restarting=true}
+    let target=''
+    if(response){
+      const data=await response.json().catch(()=>({}))
+      if(!response.ok)throw Error(t(data.error)||t('离线更新失败'))
+      if(data.warning)rememberWarning(data.warning)
+      target=String(data.version||'')
+      if(data.restart_required){progress.value=100;stage.value=t('更新已完成');message.value=t('新版本已安装，请在服务器上手动重启 Viya 后刷新页面');return}
+    }
+    restarting=true;stage.value=t('正在等待服务重启');progress.value=Math.max(progress.value,95)
+    if(target && !await waitForVersion(target))throw Error(t('服务尚未恢复，请稍后手动刷新页面'))
+    if(!target)await new Promise(resolve=>setTimeout(resolve,3500))
+    if(!alive)return
+    progress.value=100;stage.value=t('更新完成');message.value=t('更新完成，正在刷新页面…')
+    await new Promise(resolve=>setTimeout(resolve,700));if(alive){emit('reloadReady');window.location.reload()}
+  }catch(e){if(alive)error.value=e instanceof Error?t(e.message):t('离线更新失败')}
+  finally{clearInterval(poll);if(alive){updating.value=false;emit('busy',false)}}
+}
 // A self-update restarts the process and reloads this page, so a non-fatal
 // engine warning has to survive the reload to remain visible.
 const WARNING_KEY='viya-update-warning'
@@ -115,9 +143,15 @@ onBeforeUnmount(()=>{alive=false;requests.abort();clearInterval(poll)})
       <p v-if="available&&role==='viewer'" class="drawer-field-help">{{t('只读账号不能执行更新，请联系管理员。')}}</p>
       <p v-if="available&&blocked" class="drawer-field-help">{{t('请先保存或放弃未保存的修改，再执行更新。')}}</p>
       <div v-if="available&&managed&&!docker&&role==='admin'" class="settings-update-action"><span>{{t('最新版本')}} <b>{{latest}}</b></span><button class="primary" type="button" :disabled="!canUpdate||updating||checking" @click="update"><Download :size="14"/>{{updating?t('正在更新…'):t('更新并重启')}}</button></div>
+      <details v-if="managed&&!docker&&role==='admin'" class="settings-release-notes"><summary>{{t('离线包上传升级')}}</summary><div class="offline-upload-box"><input type="file" accept=".tar.gz,.tgz" :disabled="updating||blocked" @change="onOfflineFile"/><input v-model="offlineSha" type="text" :placeholder="t('可选：SHA-256 校验值')" :disabled="updating||blocked" autocomplete="off" spellcheck="false"/><button type="button" class="secondary" :disabled="!offlineFile||updating||blocked" @click="uploadOffline"><Download :size="14"/>{{t('上传并更新')}}</button></div></details>
       <details v-if="identity.commit" class="settings-release-notes"><summary>{{t('构建信息')}}</summary><p>Commit: <code>{{identity.commit}}</code></p><p>{{t('构建时间')}}: {{identity.built_at}}</p><p>Source: <code class="break-anywhere">{{identity.source}}</code></p><p>{{t('数据库版本')}}: {{identity.schema_version}}</p></details>
       <details v-if="notes" class="settings-release-notes"><summary>{{t('更新说明')}}</summary><pre>{{notes}}</pre></details>
       <a v-if="url" :href="url" target="_blank" rel="noopener noreferrer" class="settings-release-link">{{t('查看更新日志')}} ↗</a>
     </div>
   </section>
 </template>
+<style scoped>
+.offline-upload-box{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.offline-upload-box input[type="text"]{width:100%}
+.offline-upload-box button{align-self:flex-start}
+</style>

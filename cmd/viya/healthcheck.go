@@ -180,14 +180,19 @@ func (a *App) probeUpstreams(ctx context.Context) {
 
 func (a *App) healthWorker() {
 	a.probeUpstreams(a.ctx)
+	a.checkExpiringCertAlerts(a.ctx)
 	ticker := time.NewTicker(upstreamProbeInterval)
+	certTicker := time.NewTicker(12 * time.Hour)
 	defer ticker.Stop()
+	defer certTicker.Stop()
 	for {
 		select {
 		case <-a.ctx.Done():
 			return
 		case <-ticker.C:
 			a.probeUpstreams(a.ctx)
+		case <-certTicker.C:
+			a.checkExpiringCertAlerts(a.ctx)
 		}
 	}
 }

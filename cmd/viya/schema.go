@@ -39,7 +39,7 @@ func migrateBaselineSchema(db *sql.DB) error {
 		return err
 	}
 	// The service-monitor feature is gone and migration 2 drops its tables.
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS layer4_rules(id INTEGER PRIMARY KEY, name TEXT NOT NULL, listen_address TEXT NOT NULL DEFAULT "0.0.0.0", listen_port INTEGER NOT NULL, upstream TEXT NOT NULL, protocol TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`); err != nil {
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS layer4_rules(id INTEGER PRIMARY KEY, name TEXT NOT NULL, listen_address TEXT NOT NULL DEFAULT "0.0.0.0", listen_port INTEGER NOT NULL, upstream TEXT NOT NULL, protocol TEXT NOT NULL, proxy_protocol TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`); err != nil {
 		slog.Error("migrate layer4 rules", "error", err)
 		return err
 	}
@@ -148,6 +148,17 @@ func migrateAdditiveColumns(db *sql.DB) error {
 		if err := ensureColumn(db, "proxy_hosts", column.name, column.definition); err != nil {
 			slog.Error("database schema update", "column", column.name, "error", err)
 			return fmt.Errorf("proxy_hosts.%s: %w", column.name, err)
+		}
+	}
+	var hasLayer4 int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='layer4_rules'`).Scan(&hasLayer4); err != nil {
+		slog.Error("database schema update", "table", "layer4_rules", "error", err)
+		return fmt.Errorf("check layer4_rules: %w", err)
+	}
+	if hasLayer4 > 0 {
+		if err := ensureColumn(db, "layer4_rules", "proxy_protocol", "TEXT NOT NULL DEFAULT ''"); err != nil {
+			slog.Error("database schema update", "column", "layer4_rules.proxy_protocol", "error", err)
+			return fmt.Errorf("layer4_rules.proxy_protocol: %w", err)
 		}
 	}
 	return nil

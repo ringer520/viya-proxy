@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -138,7 +139,9 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.allowLogin(r) {
+		clientIP := a.accessClientIP(r)
 		a.recordLoginAudit(r, "", auditBlocked, auditReasonRateLimited)
+		a.notify("auth_blocked:"+clientIP, "面板登录触发限流", fmt.Sprintf("来源 IP %s 在短时间内多次登录失败，已临时限流 5 分钟。", clientIP))
 		w.Header().Set("Retry-After", "300")
 		fail(w, http.StatusTooManyRequests, errors.New("登录尝试过于频繁，请稍后再试"))
 		return
@@ -263,7 +266,11 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 type sessionContextKey struct{}
-type sessionContext struct{ username, csrf, role string }
+type sessionContext struct {
+	username, csrf, role string
+	isToken              bool
+	scopes               []string
+}
 
 // Roles. A viewer may read everything but cannot change any configuration.
 const (
@@ -308,6 +315,40 @@ func (a *App) requireAuthUnlocked(next http.Handler) http.Handler {
 
 func (a *App) requireSession(next http.Handler, holdConfigLock bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if authz := r.Header.Get("Authorization"); strings.HasPrefix(authz, "Bearer ") {
+			rawToken := strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
+			tok, err := a.authenticateAPIToken(r.Context(), rawToken)
+			if err != nil {
+				fail(w, http.StatusUnauthorized, err)
+				return
+			}
+			allowed, isWrite := tokenAllowsRequest(tok.Scopes, r.Method, r.URL.Path)
+			if !allowed {
+				fail(w, http.StatusForbidden, errors.New("API 令牌缺少所需权限"))
+				return
+			}
+			role := roleViewer
+			if isWrite {
+				role = roleAdmin
+			}
+			session := sessionContext{
+				username: "token:" + tok.Name,
+				role:     role,
+				isToken:  true,
+				scopes:   tok.Scopes,
+			}
+			if holdConfigLock && isWrite {
+				a.configMu.RLock()
+				defer a.configMu.RUnlock()
+			}
+			ctx := context.WithValue(requestOperation(r, session.username), sessionContextKey{}, session)
+			rec := &statusRecorder{ResponseWriter: w}
+			next.ServeHTTP(rec, r.WithContext(ctx))
+			if isWrite {
+				a.recordConfigAudit(ctx, session.username, r.Method, r.URL.Path, rec.status)
+			}
+			return
+		}
 		secret, ok := sessionCookie(r)
 		if !ok {
 			fail(w, http.StatusUnauthorized, errors.New("需要登录"))

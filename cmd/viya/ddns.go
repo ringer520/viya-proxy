@@ -18,9 +18,13 @@ import (
 	"github.com/libdns/alidns"
 	"github.com/libdns/cloudflare"
 	"github.com/libdns/digitalocean"
+	"github.com/libdns/duckdns"
 	"github.com/libdns/godaddy"
+	hetzner "github.com/libdns/hetzner/v2"
+	"github.com/libdns/huaweicloud"
 	"github.com/libdns/libdns"
 	"github.com/libdns/namecheap"
+	"github.com/libdns/porkbun"
 	"github.com/libdns/tencentcloud"
 	"github.com/libdns/vultr/v2"
 )
@@ -651,6 +655,8 @@ func providerFor(ctx context.Context, load func(context.Context, int64) (string,
 		return &tencentcloud.Provider{SecretId: c["secret_id"], SecretKey: c["secret_key"], Region: "ap-guangzhou"}, nil
 	case "alidns":
 		return &alidns.Provider{CredentialInfo: alidns.CredentialInfo{AccessKeyID: c["access_key_id"], AccessKeySecret: c["access_key_secret"], RegionID: c["region_id"]}}, nil
+	case "huaweicloud":
+		return &huaweicloud.Provider{AccessKeyId: c["access_key_id"], SecretAccessKey: c["secret_access_key"], RegionId: c["region_id"]}, nil
 	case "godaddy":
 		return &godaddy.Provider{APIToken: c["api_token"]}, nil
 	case "namecheap":
@@ -659,6 +665,12 @@ func providerFor(ctx context.Context, load func(context.Context, int64) (string,
 		return &digitalocean.Provider{APIToken: c["auth_token"]}, nil
 	case "vultr":
 		return &vultr.Provider{APIToken: c["api_token"]}, nil
+	case "duckdns":
+		return &duckdns.Provider{APIToken: c["api_token"]}, nil
+	case "porkbun":
+		return &porkbun.Provider{APIKey: c["api_key"], APISecretKey: c["api_secret_key"]}, nil
+	case "hetzner":
+		return &hetzner.Provider{APIToken: c["api_token"]}, nil
 	default:
 		return nil, errors.New("不支持该 DNS 服务商")
 	}

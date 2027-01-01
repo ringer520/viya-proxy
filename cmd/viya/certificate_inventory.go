@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -321,6 +322,75 @@ type expiringCertificate struct {
 	DaysLeft int      `json:"days_left"`
 	Expired  bool     `json:"expired"`
 	Sites    []string `json:"sites"`
+}
+
+func (a *App) collectExpiringCerts(ctx context.Context, days int) ([]expiringCertificate, error) {
+	rows, err := a.db.QueryContext(ctx, `SELECT id,domain,tls_mode,custom_certificate_id FROM proxy_hosts ORDER BY domain`)
+	if err != nil {
+		return nil, err
+	}
+	hosts := []Host{}
+	for rows.Next() {
+		var host Host
+		var certID sql.NullInt64
+		if err := rows.Scan(&host.ID, &host.Domain, &host.TLSMode, &certID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if certID.Valid {
+			host.CustomCertificateID = &certID.Int64
+		}
+		hosts = append(hosts, host)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sources, err := a.certificateSources(ctx, hosts)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	index := map[string]*expiringCertificate{}
+	for _, host := range hosts {
+		source, ok := sources[host.ID]
+		if !ok || source.NotAfter == "" {
+			continue
+		}
+		notAfter, err := time.Parse(time.RFC3339, source.NotAfter)
+		if err != nil {
+			continue
+		}
+		daysLeft := int(notAfter.Sub(now).Hours() / 24)
+		if daysLeft > days {
+			continue
+		}
+		key := source.Domain
+		if key == "" {
+			key = host.Domain
+		}
+		item, exists := index[key]
+		if !exists {
+			item = &expiringCertificate{
+				Domain:   key,
+				Kind:     source.Kind,
+				Label:    source.Label,
+				NotAfter: source.NotAfter,
+				DaysLeft: daysLeft,
+				Expired:  daysLeft < 0,
+				Sites:    []string{},
+			}
+			index[key] = item
+		}
+		if !slices.Contains(item.Sites, host.Domain) {
+			item.Sites = append(item.Sites, host.Domain)
+		}
+	}
+	out := make([]expiringCertificate, 0, len(index))
+	for _, item := range index {
+		out = append(out, *item)
+	}
+	return out, nil
 }
 
 // expiringCertificates answers "what is about to break?" for the overview and

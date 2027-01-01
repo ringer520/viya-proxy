@@ -23,19 +23,37 @@ export const editingBanID = ref<number | null>(null);
 export const banError = ref("");
 export const banKind = ref("ip");
 export const banForm = ref({ domain: "", ip: "", reason: "",expires_at:0 });
+export const banDuration = ref(0);
 export const banPreview=ref<{domain:string;client_ip:string;client_blocked:boolean;panel_domain:boolean;message:string}|null>(null),banRiskConfirmed=ref(false);
-watch([banForm,banKind],()=>{banPreview.value=null;banRiskConfirmed.value=false},{deep:true});
-export async function previewBan(){banError.value='';saving.value=true;try{const r=await fetch('/api/v1/ip-bans/preview',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken.value},body:JSON.stringify({...banForm.value,ip:banKind.value==='foreign'?'foreign':banForm.value.ip})});const data=await r.json();if(!r.ok)throw Error(t(data.error));banPreview.value=data}catch(e){banError.value=e instanceof Error?t(e.message):t('读取失败')}finally{saving.value=false}}
+watch([banForm,banKind,banDuration],()=>{banPreview.value=null;banRiskConfirmed.value=false},{deep:true});
+export async function previewBan(){banError.value='';saving.value=true;try{const expires_at=banDuration.value>0?Math.floor(Date.now()/1000)+banDuration.value:banForm.value.expires_at;const r=await fetch('/api/v1/ip-bans/preview',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken.value},body:JSON.stringify({...banForm.value,expires_at,ip:banKind.value==='foreign'?'foreign':banForm.value.ip})});const data=await r.json();if(!r.ok)throw Error(t(data.error));banPreview.value=data}catch(e){banError.value=e instanceof Error?t(e.message):t('读取失败')}finally{saving.value=false}}
 
 export function openBan(ban?: IPBan) {
   if (!guardWrite()) return;
   banKind.value = ban?.ip === "foreign" ? "foreign" : "ip";
   editingBanID.value = ban?.id ?? null;
   banError.value = "";
+  banDuration.value = 0;
   banForm.value = {
     domain: ban?.domain || hosts.value[0]?.domain || "",
     ip: ban?.ip || "",
     reason: ban?.reason || "",expires_at:ban?.expires_at||0,
+  };
+  showBan.value = true;
+}
+export function openBanForIP(ip: string, domain?: string, reason?: string) {
+  if (!guardWrite()) return;
+  const cleanIP = ip.trim();
+  if (!cleanIP || cleanIP === "—") return;
+  banKind.value = "ip";
+  editingBanID.value = null;
+  banError.value = "";
+  banDuration.value = 86400;
+  banForm.value = {
+    domain: domain || hosts.value[0]?.domain || "",
+    ip: cleanIP,
+    reason: reason || t("从访问日志封禁"),
+    expires_at: 0,
   };
   showBan.value = true;
 }
@@ -45,6 +63,7 @@ export async function saveBan() {
  if(!banRiskConfirmed.value){banError.value=t("请核对影响预览并勾选确认");return}
   saving.value = true;
   banError.value = "";
+  const expires_at = banDuration.value > 0 ? Math.floor(Date.now() / 1000) + banDuration.value : (editingBanID.value ? banForm.value.expires_at : 0);
   try {
     const r = await fetch(
       editingBanID.value
@@ -59,8 +78,8 @@ export async function saveBan() {
         body: JSON.stringify({
           ...banForm.value,
           ip: banKind.value === "foreign" ? "foreign" : banForm.value.ip,
-          // Bans are permanent until an administrator lifts them manually.
-          expires_at: banForm.value.expires_at,confirm_risk:banRiskConfirmed.value,
+          expires_at,
+          confirm_risk: banRiskConfirmed.value,
         }),
       },
     );
@@ -94,12 +113,21 @@ export const showL4 = ref(false);
 export const l4EditingID = ref<number | null>(null);
 export const l4Error = ref("");
 export const l4PartialSave = ref(false);
-export const l4Form = ref({
+export const l4Form = ref<{
+  name: string;
+  listen_address: string;
+  listen_port: number;
+  upstream_address: string;
+  protocol: string;
+  proxy_protocol?: "" | "v1" | "v2";
+  enabled: boolean;
+}>({
   name: "",
   listen_address: "0.0.0.0",
   listen_port: 2222,
   upstream_address: "127.0.0.1:22",
   protocol: "tcp",
+  proxy_protocol: "",
   enabled: true,
 });
 export const l4Logs = ref<Record<number, RuleLogState>>({});
@@ -146,13 +174,14 @@ export function openL4(rule?: Layer4Rule) {
   l4EditingID.value = rule?.id ?? null;
   l4PartialSave.value = false;
   l4Form.value = rule
-    ? { ...rule }
+    ? { ...rule, proxy_protocol: rule.proxy_protocol || "" }
     : {
         name: "",
         listen_address: "0.0.0.0",
         listen_port: 2222,
         upstream_address: "127.0.0.1:22",
         protocol: "tcp",
+        proxy_protocol: "",
         enabled: true,
       };
   l4Error.value = "";
@@ -526,10 +555,17 @@ export const providerFields: Record<string, string[]> = {
   cloudflare: ["api_token"],
   tencentcloud: ["secret_id", "secret_key"],
   alidns: ["access_key_id", "access_key_secret"],
+  huaweicloud: ["access_key_id", "secret_access_key", "region_id"],
   godaddy: ["api_token"],
   namecheap: ["api_key", "user"],
   digitalocean: ["auth_token"],
   vultr: ["api_token"],
+  duckdns: ["api_token"],
+  porkbun: ["api_key", "api_secret_key"],
+  hetzner: ["api_token"],
+};
+export const providerOptionalFields: Record<string, string[]> = {
+  huaweicloud: ["region_id"],
 };
 export function openProvider() {
   if (!guardWrite()) return;

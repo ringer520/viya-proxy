@@ -116,7 +116,11 @@ func TestSecurityRBACAndCSRFMatrix(t *testing.T) {
 		{"POST", "/api/v1/config/import", `{}`},
 		{"POST", "/api/v1/config/rollback", `{}`},
 		{"POST", "/api/v1/version/update", ""},
+		{"POST", "/api/v1/version/update/upload", ""},
 		{"POST", "/api/v1/caddy/engine/update", `{}`},
+		{"POST", "/api/v1/caddy/engine/upload", ""},
+		{"POST", "/api/v1/api-tokens", `{}`},
+		{"DELETE", "/api/v1/api-tokens/1", ""},
 		{"POST", "/api/v1/proxy-hosts/health", ""},
 	}
 

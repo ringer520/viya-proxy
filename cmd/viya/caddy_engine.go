@@ -25,7 +25,7 @@ import (
 // requiredCaddyEngineTag names the decoupled Caddy engine release tag expected
 // by this Viya build. It must match build/caddy/ENGINE_VERSION and can also be
 // stamped via -ldflags "-X main.requiredCaddyEngineTag=...".
-var requiredCaddyEngineTag = "caddy-v2.11.7-r1"
+var requiredCaddyEngineTag = "caddy-v2.11.7-r2"
 
 const (
 	caddyEngineVersionFile = ".caddy-engine-version"

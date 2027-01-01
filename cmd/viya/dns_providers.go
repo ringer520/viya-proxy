@@ -33,10 +33,14 @@ var providerFields = map[string][]string{
 	"cloudflare":   {"api_token"},
 	"tencentcloud": {"secret_id", "secret_key"},
 	"alidns":       {"access_key_id", "access_key_secret"},
+	"huaweicloud":  {"access_key_id", "secret_access_key"},
 	"godaddy":      {"api_token"},
 	"namecheap":    {"api_key", "user"},
 	"digitalocean": {"auth_token"},
 	"vultr":        {"api_token"},
+	"duckdns":      {"api_token"},
+	"porkbun":      {"api_key", "api_secret_key"},
+	"hetzner":      {"api_token"},
 }
 
 func (a *App) listDNSProviders(w http.ResponseWriter, r *http.Request) {
@@ -282,13 +286,19 @@ func validateDNSProvider(input *dnsProviderInput) error {
 	for _, key := range required {
 		allowed[key] = true
 	}
-	if input.Provider == "alidns" {
+	if input.Provider == "alidns" || input.Provider == "huaweicloud" {
 		allowed["region_id"] = true
 	}
 	for key, value := range input.Credentials {
-		if !allowed[key] || strings.TrimSpace(value) == "" || len(value) > 4096 {
+		if !allowed[key] || len(value) > 4096 {
 			return fmt.Errorf("invalid credential field %q", key)
 		}
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			delete(input.Credentials, key)
+			continue
+		}
+		input.Credentials[key] = trimmed
 	}
 	for _, key := range required {
 		if strings.TrimSpace(input.Credentials[key]) == "" {
