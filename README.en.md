@@ -2,77 +2,260 @@
 
 <p align="center"><img src="assets/logo.png" alt="Viya" width="112"></p>
 
-<p align="center"><strong>A self-hosted visual control panel for Caddy</strong><br>Reverse proxies, static sites, TLS certificates, dynamic DNS and TCP/UDP forwarding in one console.</p>
+<p align="center">
+  <strong>A lightweight, self-hosted visual control panel for Caddy</strong><br>
+  Reverse proxies, static sites, TLS certificates &amp; internal CA, dynamic DNS, TCP/UDP forwarding, and security auditing in one console.
+</p>
 
 <p align="center"><a href="README.md">简体中文</a> · English</p>
 
-<p align="center"><a href="https://viya.861010.xyz/"><strong>Project website: viya.861010.xyz</strong></a> — features, screenshots and nine live themes</p>
+<p align="center">
+  <a href="https://viya.861010.xyz/"><strong>Project website: viya.861010.xyz</strong></a> — feature tour, screenshots, and nine live themes
+</p>
 
 <p align="center">
-  <a href="https://github.com/ringer520/viya-proxy/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/ringer520/viya-proxy?color=blue"></a>
-  <a href="https://hub.docker.com/r/ringer520/viya-proxy"><img alt="Docker" src="https://img.shields.io/badge/docker-ringer520%2Fviya--proxy-2496ed?logo=docker&logoColor=white"></a>
+  <a href="https://github.com/ringer520/viya-proxy/releases/latest"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/ringer520/viya-proxy?color=2563eb"></a>
+  <a href="https://hub.docker.com/r/ringer520/viya-proxy"><img alt="Docker Hub" src="https://img.shields.io/badge/docker-ringer520%2Fviya--proxy-2496ed?logo=docker&logoColor=white"></a>
+  <img alt="Platforms" src="https://img.shields.io/badge/platforms-amd64%20%7C%20arm64%20%7C%20armv7-10b981">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-green"></a>
 </p>
 
-<p align="center"><img src="docs/screenshots/02-overview.webp" alt="Viya overview: resources, traffic trends and pending issues"></p>
+<p align="center"><img src="docs/screenshots/02-overview.webp" alt="Viya overview: server resources, traffic trends, and service health"></p>
 
-**Contents:** [Quick start](#quick-start) · [Security](#security) · [Features](#features) · [Screenshots](#screenshots) · [Installation](#installation) · [Backups](#backups-and-restore) · [Build from source](#build-from-source) · [Uninstall](#uninstall)
+<p align="center">
+  <a href="#why-viya">Why Viya</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#quick-install">Quick Install</a> ·
+  <a href="#upgrades--engine-management">Upgrades</a> ·
+  <a href="#security-best-practices">Security</a> ·
+  <a href="#automation--observability">Automation</a> ·
+  <a href="#backups-and-restore">Backups</a> ·
+  <a href="#build-from-source">Build</a>
+</p>
 
-## Quick start
+---
+
+## Why Viya
+
+- **Single binary, zero runtime dependencies**: Go control plane + embedded Vue 3 UI + single SQLite file — no Node.js or external database required. Routine panel releases are ~**9–10 MB**, while the trimmed Caddy engine (~**17 MB**) ships independently on its own release cycle.
+- **Unified L7 & L4 management**: Manage reverse proxies, static sites (with built-in file manager and SPA fallback), URL redirects, automated ACME TLS, downloadable internal CA root certificates, dynamic DNS (**11 providers**), and TCP/UDP forwarding with **PROXY Protocol (v1/v2)** from one UI.
+- **Built-in guardrails and observability**: Lockout-replay validation prevents cutting yourself off; every successful apply records daily recovery checkpoints (keeps 5) with **pre-rollback structured diff** and **redacted effective Caddy JSON preview**; ships with **9 alert channels**, **scoped API tokens**, and **Prometheus `/api/v1/metrics`**.
+- **Slow-link & offline friendly**: Installers and web updaters benchmark mirrors automatically, avoid aborting healthy slow links, resume dropped downloads in place, and support **browser-based offline package uploads** for both the Viya panel and Caddy core.
+- **Cross-platform**: Prebuilt `amd64`, `arm64`, and `armv7` binaries for **systemd Linux**, **multi-arch Docker**, and **OpenWrt (`procd`)**.
+
+## Features
+
+| Area | Capabilities |
+| --- | --- |
+| **Web services & reverse proxy** | Per-listener (HTTP/HTTPS) reverse proxies, static sites (online file manager, batch delete, **SPA fallback**), and URL redirects; path matching/rewriting, **SSE streaming**, upstream tuning (including skipping TLS verification for self-signed upstreams), maintenance mode, cloning, and toggling |
+| **TLS certificates & internal CA** | Automated ACME issuance & renewal (HTTP-01 / DNS-01) with live progress, wildcard reuse, custom PEM upload, and **internal self-signed CA root certificate download** (public `.crt` only) with Windows / macOS / Linux / iOS trust instructions |
+| **DNS credentials & DDNS** | **11 built-in DNS providers** (Cloudflare, DNSPod, Alibaba Cloud, Huawei Cloud, GoDaddy, Namecheap, DigitalOcean, Vultr, DuckDNS, Porkbun, Hetzner) encrypted at rest with a separate AES-256-GCM master key; A / AAAA / CNAME dynamic updates following an interface or pinned address |
+| **TCP / UDP forwarding** | Single- or dual-protocol Layer-4 rules with **TCP PROXY Protocol (v1 / v2)** to preserve real client IPs, independent 30-day connection/traffic metrics, and forwarding logs |
+| **Access control & auditing** | IP / CIDR bans (**one-click ban from access logs** with 1h / 24h / 7d / 30d / permanent presets), region restriction, automatic banning (Fail2Ban-Lite), 3-tier security headers, lockout validation, login audit, config change audit, and **scoped API tokens** |
+| **Alerts, metrics & operations** | **9 alert channels** (Feishu, DingTalk, WeCom, Telegram, Discord, Bark, ntfy, Gotify, custom Webhook) with per-event filters + certificate expiry & login-block checks, **Prometheus `/api/v1/metrics`**, live resource metrics, 90-day traffic trends, **checkpoint diff & redacted Caddy JSON preview**, encrypted export/import, and **online/offline upgrades with rollback** |
+| **Accounts & UI** | Multi-admin and read-only roles, English / Simplified Chinese, 6 base themes + 3 anime themes, and compact/minimal display modes |
+
+## Screenshots
+
+The overview combines server metrics, selectable traffic trends, and actionable health alerts; clicking the web error rate breaks errors down by site and status code (aggregate counts only — raw request payloads are never stored in SQLite).
+
+<details>
+<summary>Expand to view all module screenshots</summary>
+
+| Web services | TCP / UDP port forwarding |
+| --- | --- |
+| ![Web services](docs/screenshots/03-proxy-sites.webp) | ![Port forwarding](docs/screenshots/04-layer4.webp) |
+
+| Dynamic DNS | SSL certificates & internal CA |
+| --- | --- |
+| ![Dynamic DNS](docs/screenshots/05-ddns.webp) | ![SSL certificates](docs/screenshots/06-certificates.webp) |
+
+| DNS credentials (11 providers) | IP bans |
+| --- | --- |
+| ![DNS credentials](docs/screenshots/07-dns-providers.webp) | ![IP bans](docs/screenshots/08-ip-bans.webp) |
+
+| Access logs & audits |
+| --- |
+| ![Access logs](docs/screenshots/09-logs.webp) |
+
+</details>
+
+## Quick Install
+
+> [!IMPORTANT]
+> Installer and Docker deployments bind the panel to `0.0.0.0:8181` by default, allowing the first administrator to be created from any reachable address. **On a public VPS, read [Security Best Practices](#security-best-practices) first** and bind to loopback during setup. Running an unconfigured bare binary binds only to `127.0.0.1:8181`.
+
+### Linux (systemd)
+
+**Standard install:**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | sh
 ```
 
-For servers in mainland China or regions with restricted GitHub access, use an accelerated mirror (passing `GH_PROXY` is recommended):
+**Mainland China accelerated mirrors:**
 
 ```sh
 curl -fsSL https://ghproxy.net/https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | GH_PROXY=https://ghproxy.net/ sh
-# Or backup mirror
+# Backup mirror
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | GH_PROXY=https://gh-proxy.com/ sh
 ```
 
-Open `http://SERVER_IP:8181` afterwards and create the administrator account. systemd Linux and OpenWrt are supported, with amd64, arm64 and armv7 builds; see [Installation](#installation) for Docker.
-
-> [!IMPORTANT]
-> After installing with the script on this page or with Docker, the panel listens on `0.0.0.0:8181` (all interfaces) and the first administrator can be created from any IP that can reach it. **On a VPS or any machine reachable from the internet, read [Security](#security) before initialising.** An unconfigured binary has a different default: `127.0.0.1:8181` (loopback only). See [Installation](#installation) for the difference.
-
-## Security
-
-Viya holds your domains, certificates and all forwarded traffic. The defaults are conservative, but three things can only be decided by you.
-
-### Before initialising
-
-- **Never expose an uninitialised panel to the internet.** Creating the first administrator does not check the source address, so whoever opens it first becomes the administrator.
-- **On a VPS, bind the panel to loopback at install time** and initialise through an SSH tunnel:
-
-```sh
-# On the server: the panel only listens locally
-VIYA_INSTALL_LISTEN=127.0.0.1:8181 sh install.sh
-
-# Then tunnel and open http://127.0.0.1:8181 locally
-ssh -L 8181:127.0.0.1:8181 root@YOUR_SERVER
-```
-
-### Once HTTPS works
-
-Turn on **Panel settings → Access & security → Block IP access from the internet**. Afterwards:
-
-| How you connect | Result |
-| --- | --- |
-| A hostname that reverse-proxies to the panel | Allowed (discovered from the site table, no list to maintain) |
-| A LAN address | Allowed |
-| A public IP or an unknown hostname | 403, refused before the login form |
-| The host itself / an SSH tunnel | Allowed, so a wrong rule can be undone |
-
-For tighter control, expand "Advanced" in the same card: explicit hostnames, source networks and the HTTPS redirect.
+Open `http://SERVER_IP:8181` afterwards to create the first administrator account. The installer verifies SHA-256 checksums, installs the trimmed Caddy engine, and configures the systemd service. Before large downloads it benchmarks routes with a `256 KiB` probe, keeps slow links alive (switching only after 45 seconds of `0 B/s` stall, resuming dropped transfers in place), and automatically escalates through `sudo` when run as a non-root user.
 
 <details>
-<summary>Lockout protection and recovery</summary>
+<summary>Advanced installer options, service commands, and single-instance notes</summary>
 
-Saving replays the new rules against the request you are making. A rule that would cut you off is rejected with a message instead of being saved.
+**Bind to loopback / pin a version / skip Caddy download** (keep env vars on the right side of the pipe):
 
-If you do get locked out, remove the row over SSH:
+```sh
+# Loopback-only bind (recommended on public VPS)
+curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VIYA_INSTALL_LISTEN=127.0.0.1:8181 sh
+
+# Pin an exact version
+curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v1.0.1 sh
+
+# Reuse an existing /opt/viya/bin/caddy binary
+curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | SKIP_CADDY_DOWNLOAD=1 sh
+```
+
+**Common systemd commands:**
+
+```sh
+sudo systemctl status viya.service
+sudo journalctl -u viya.service -f
+sudo systemctl restart viya.service
+/opt/viya/bin/viya version                  # print build info and exit
+sudo /opt/viya/bin/viya install-caddy       # install, update, or repair Caddy core
+```
+
+**Firewall & single-instance behavior:**
+- Allow your panel port from your LAN and open web listener ports (typically `80` / `443`) on the host firewall.
+- When bound to a specific LAN IP, the same Viya process also binds `127.0.0.1:<port>` (and `[::1]`) so local health checks and self-proxy routes work seamlessly.
+- Viya acquires a data-directory instance lock to prevent accidental duplicate instances; automatic process restarts occur only under systemd or OpenWrt `procd`.
+
+</details>
+
+### Docker Compose
+
+All persistent state (SQLite database, certificates, hosted site files, logs, master key, and browser-updated Caddy binaries) lives in `/var/lib/viya`, so you only need one volume mount. The repository ships the matching [`docker-compose.yml`](docker-compose.yml):
+
+```sh
+sudo mkdir -p /opt/viya/data && cd /opt/viya
+curl -fsSLO https://raw.githubusercontent.com/ringer520/viya-proxy/main/docker-compose.yml
+docker compose up -d
+```
+
+```yaml
+services:
+  viya:
+    image: ringer520/viya-proxy:latest
+    container_name: viya
+    restart: unless-stopped
+    environment:
+      VIYA_LISTEN: 0.0.0.0:8181
+    ports:
+      - "8181:8181"       # panel
+      - "80:80"           # HTTP sites and HTTP-01 validation
+      - "443:443"         # HTTPS sites
+      - "443:443/udp"     # HTTP/3 (optional)
+    volumes:
+      - /opt/viya/data:/var/lib/viya
+```
+
+<details>
+<summary>Docker port mapping, certificate validation, and upgrade notes</summary>
+
+- If port `8181` conflicts on the host, change only the host side (e.g. `18181:8181`). Public HTTP-01 certificates require host port `80` reachable from the internet; otherwise use DNS-01.
+- Updating the Caddy core from the top-right **"Engine healthy"** pill persists the binary to `/var/lib/viya/bin/caddy` across container recreations; pulling a newer image with a newer built-in Caddy automatically takes precedence.
+- Upgrade with `docker compose pull && docker compose up -d`. **Never run `docker compose down -v`**, which deletes your data volume and `master.key`.
+
+</details>
+
+### OpenWrt
+
+Supports `procd`-based **amd64 / arm64 / armv7** routers (MIPS is not supported). Run as `root` over SSH:
+
+```sh
+wget -qO- https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | sh
+# Mainland China mirror
+wget -qO- https://ghproxy.net/https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | GH_PROXY=https://ghproxy.net/ sh
+```
+
+After installation, open `http://ROUTER_IP:8181`. Data is stored in `/opt/viya/data` and the master key in `/etc/viya/secrets/master.key`.
+
+<details>
+<summary>LuCI port 80 conflict, pinned version, and storage requirements</summary>
+
+LuCI (`uhttpd`) owns port `80` by default on OpenWrt. Either move LuCI to `8080` or change Viya's listeners under **Web Services → Listeners**:
+
+```sh
+uci set uhttpd.main.listen_http='0.0.0.0:8080' '[::]:8080'
+uci commit uhttpd && /etc/init.d/uhttpd restart
+```
+
+Pin a version and panel port:
+
+```sh
+wget -O /tmp/viya-install.sh https://raw.githubusercontent.com/ringer520/viya-proxy/main/deploy/install-openwrt.sh
+VERSION=v1.0.1 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
+```
+
+- Requires `curl` or `wget`, `tar`, `sha256sum`, `netstat`, UCI, and CA certificates (`ca-bundle` on opkg, `ca-certificates` on apk).
+- `/opt` must be persistent storage; routine panel upgrades need ~48 MiB free in `/tmp` and initial Caddy download needs ~96 MiB. Pre-upgrade snapshots are kept in `/opt/viya/backups/install-*`.
+
+</details>
+
+## Upgrades & Engine Management
+
+Viya decouples the **control plane** from the **trimmed Caddy engine**: routine panel updates only replace the ~9–10 MB Viya binary without re-downloading Caddy, and the Caddy engine is updated independently only when needed (e.g. new DNS providers or upstream security patches).
+
+| Target | Recommended path |
+| --- | --- |
+| **Panel (systemd / OpenWrt)** | One-click update in **Panel Settings → Version & Updates**, or re-run `install.sh` (automatic rollback on failure) |
+| **Panel (Docker)** | `docker compose pull && docker compose up -d` |
+| **Caddy core (install / update / repair)** | Top-right **"Engine healthy"** status pill (restarts Caddy only while the panel stays online; rolls back automatically on failure) or `sudo /opt/viya/bin/viya install-caddy` |
+| **Air-gapped / offline hosts** | Upload `viya-linux-<arch>.tar.gz` under **Panel Settings → Version & Updates → Offline archive upgrade**; upload `viya-caddy-linux-<arch>.tar.gz` or a raw `caddy` binary inside the **Caddy Core** modal (with optional SHA-256 and ELF architecture verification) |
+
+<details>
+<summary>Manual CLI offline archive upgrade & legacy (≤ v0.8.0) notes</summary>
+
+```sh
+sha256sum -c sha256sums.txt --ignore-missing
+tar -xzf viya-linux-amd64.tar.gz
+sudo sh viya-linux-amd64/deploy/install-debian.sh
+```
+
+The installer enforces **Caddy non-downgrade protection** and reuses any newer `/opt/viya/bin/caddy` already installed. On a brand-new air-gapped host, also download `viya-caddy-linux-<arch>.tar.gz` from the matching `caddy-v*` release and place `caddy-linux-<arch>` inside `viya-linux-<arch>/bin/` before running the script.
+
+> Note: `v0.9.0` serves as a transition release for `<= v0.8.0` installations; re-running `install.sh` upgrades directly to the latest release from any version.
+
+</details>
+
+## Security Best Practices
+
+1. **Bind to loopback on public VPS before setup**: install with `VIYA_INSTALL_LISTEN=127.0.0.1:8181`, then tunnel over SSH and open `http://127.0.0.1:8181`:
+   ```sh
+   ssh -L 8181:127.0.0.1:8181 root@YOUR_SERVER
+   ```
+2. **Block public IP access once HTTPS is ready**: enable **Panel Settings → Access & Security → Block IP access from the internet**:
+
+   | Connection | Result |
+   | --- | --- |
+   | Reverse-proxy hostname pointing to the panel | Allowed (auto-discovered from sites) |
+   | LAN address | Allowed |
+   | Public IP or unknown hostname | `403`, refused before login |
+   | Loopback / SSH tunnel | Always allowed for recovery |
+
+3. **Protect your master key and trusted proxy headers**:
+   - **Store the master key separately**: `/etc/viya/secrets/master.key` (`/var/lib/viya/master.key` in Docker) encrypts stored DNS credentials and alert secrets — never publish it alongside backups.
+   - **Set `VIYA_TRUSTED_PROXIES`**: if another reverse proxy or CDN sits in front of Viya, list its CIDR so login throttling, IP bans, access logs, and force-HTTPS work accurately.
+
+<details>
+<summary>Lockout protection & SSH emergency recovery</summary>
+
+Saving panel access rules or IP bans replays the proposed rule against your active request and rejects configurations that would lock you out. If a network change still locks you out, remove the rule over SSH:
 
 ```sh
 python3 -c "
@@ -85,284 +268,65 @@ sudo systemctl restart viya
 
 </details>
 
-### Always
+## Automation & Observability
 
-- **Keep the master key separate.** `/etc/viya/secrets/master.key` decides whether stored DNS credentials can be decrypted. Storing it next to the backup means the credentials are not encrypted at all.
-- **Exported configuration contains live credentials and certificates.** Do not share it.
-- **Any reverse proxy in front of the panel must be in `VIYA_TRUSTED_PROXIES`.** Otherwise every visitor looks like one address, which breaks login throttling, region bans and the audit log, and turns "force HTTPS" into a redirect loop.
+### Prometheus Metrics
 
-## Features
-
-| Area | What it does |
-| --- | --- |
-| Web services | Reverse proxy, static site (with built-in file manager, batch delete and **SPA fallback**) and URL redirect; managed per HTTP/HTTPS listener with path matching, **SSE streaming**, upstream tuning (including skipping TLS verification for self-signed upstreams), cloning and enable/disable |
-| TLS certificates | Issuance and auto-renewal, progress, custom upload; sites can reuse a matching wildcard certificate; **internal CA root certificate download with multi-OS trust guide** |
-| Dynamic DNS | A / AAAA / CNAME; follow the interface or pin an address, scheduled and manual updates; a pinned address that disappears is reported, not silently replaced |
-| DNS credentials | **11 providers** (Cloudflare, DNSPod, Alibaba Cloud, Huawei Cloud, GoDaddy, Namecheap, DigitalOcean, Vultr, DuckDNS, Porkbun, Hetzner); encrypted at rest with a separate master key |
-| TCP / UDP forwarding | Single- or dual-protocol rules with **TCP PROXY Protocol (v1 / v2)** and 30-day connection and traffic stats, counted separately from web traffic |
-| Access control | IP/CIDR bans (with **one-click ban from access logs and duration presets**), access rules with lockout protection, login throttling, automatic banning, security headers, **config change audit** and **scoped API tokens** |
-| Operations | **Standalone Caddy core install/update with automatic rollback (Docker persistence & offline upload upgrades)**, **panel offline archive upgrades**, **9 alert channels** (Feishu, DingTalk, WeCom, Telegram, Discord, Bark, ntfy, Gotify, Webhook), **Prometheus `/api/v1/metrics`**, low-latency resource monitoring, access and program logs, traffic trends up to 90 days, encrypted config export/import, automatic recovery points (keeps 5) with **pre-rollback diff & redacted Caddy JSON preview** |
-| Accounts and UI | Multi-admin and read-only accounts, Chinese/English, six base themes plus three anime themes |
-
-## Screenshots
-
-The overview shows server resources, traffic trends over a selectable range and the services that need attention; clicking the web error rate breaks errors down by site and status code (aggregate counts only — individual requests are not stored).
-
-<details>
-<summary>More screens</summary>
-
-| Web services | TCP / UDP forwarding |
-| --- | --- |
-| ![Web services](docs/screenshots/03-proxy-sites.webp) | ![Port forwarding](docs/screenshots/04-layer4.webp) |
-
-| Dynamic DNS | TLS certificates |
-| --- | --- |
-| ![Dynamic DNS](docs/screenshots/05-ddns.webp) | ![Certificates](docs/screenshots/06-certificates.webp) |
-
-| DNS credentials | IP bans |
-| --- | --- |
-| ![DNS credentials](docs/screenshots/07-dns-providers.webp) | ![IP bans](docs/screenshots/08-ip-bans.webp) |
-
-| Access logs |
-| --- |
-| ![Access logs](docs/screenshots/09-logs.webp) |
-
-</details>
-
-## Installation
-
-### Linux (systemd)
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | sh
-```
-
-For servers in mainland China or regions with restricted GitHub access, use an accelerated mirror (passing `GH_PROXY` is recommended):
-
-```sh
-curl -fsSL https://ghproxy.net/https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | GH_PROXY=https://ghproxy.net/ sh
-# Or backup mirror
-curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | GH_PROXY=https://gh-proxy.com/ sh
-```
-
-The installer verifies release SHA-256 checksums, creates a systemd service and enables it at boot. Fresh installs include the trimmed Caddy engine (~17 MB) by default, while routine panel packages (~7 MB) and Caddy engine builds are released independently. `v0.9.0` serves as a transition release that still bundles the trimmed Caddy binary so existing `<= v0.8.0` installs can web self-update directly; subsequent routine panel updates replace only the Viya binary without re-downloading Caddy. **Non-downgrade protection** ensures that re-running the installer or upgrading offline preserves any newer Caddy core already installed. Missing-core installation, standalone Caddy updates, and repairs are managed from the top-right **"Engine healthy"** status pill in the panel (restarting only the Caddy process while the panel stays online, with automatic rollback if startup fails). It needs `curl` or `wget`, `tar`, `python3` (3.6+) and system CA certificates, and will try to install missing dependencies with the system package manager. Before fetching large archives the installer samples 256 KiB from every route and orders them by measured throughput; low-speed abort is disabled by default so slow links keep downloading, switching source only after 45 seconds of zero bytes transferred and resuming in place on transient drops. Running it as a normal user works too: it re-runs itself through `sudo`.
-
-<details>
-<summary>Port conflicts, firewall and pinning a version</summary>
-
-If the default port is taken, the installer prompts for another one, or you can set it directly:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VIYA_INSTALL_LISTEN=0.0.0.0:8182 sh
-```
-
-With a host firewall enabled, allow the panel TCP port from your LAN as well as the web service ports (usually 80/443).
-
-Pin a release:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | VERSION=v1.0.1 sh
-```
-
-You can also override the Caddy engine tag or skip downloading Caddy when `/opt/viya/bin/caddy` is already installed:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | SKIP_CADDY_DOWNLOAD=1 sh
-# Or install/update the Caddy engine directly
-sudo /opt/viya/bin/viya install-caddy
-```
-
-Environment variables must stay on the right side of the pipe.
-
-</details>
-
-<details>
-<summary>Service management and self-update</summary>
-
-```sh
-sudo systemctl status viya.service
-sudo journalctl -u viya.service -f
-sudo systemctl restart viya.service
-```
-
-systemd installs can check for and apply Viya panel updates from panel settings (replacing only the panel binary without re-downloading Caddy). The Caddy core can be checked, installed, updated, or repaired independently from the top-right **"Engine healthy"** status pill, or from the terminal via `sudo /opt/viya/bin/viya install-caddy`. Docker deployments upgrade the panel by pulling a new image, while the Caddy core can also be updated directly from the status pill.
-
-**Run only one panel instance.** The `VIYA_LISTEN` default depends on how Viya is deployed: a bare, unconfigured binary uses `127.0.0.1:8181` (loopback only), while the systemd installer and the Docker image both set `0.0.0.0:8181` (all interfaces). Pass `VIYA_INSTALL_LISTEN=<LAN_IP>:8181` at install time for a narrower bind. Since v0.6.3, binding to a concrete LAN IP makes **the same process** also listen on `127.0.0.1:<port>` (and `[::1]` when IPv6 is available). Local health checks, self-proxy sites and LAN clients therefore reach the same accounts and sites, without exposing the panel on any other interface. A wildcard or loopback bind already covers loopback, so no extra listener is created.
-
-```sh
-ss -lntp | grep 8181                                    # several lines are fine, but all must belong to the same viya.service PID
-sudo journalctl -u viya.service | grep 'Viya API listening'   # startup log includes addresses / data_dir / version / pid
-/opt/viya/bin/viya version                              # prints the build and exits; never starts the server
-```
-
-If a second listener belongs to a different PID, stop that process with `sudo kill <PID>`. Viya takes an instance lock on the data directory, so a duplicate start is refused with the directory in the error; it also warns when the panel port is already bound on another address. Running the bare binary without environment variables now fails immediately because its default loopback port is already owned by the service, instead of silently creating a second panel.
-
-**Automatic restarts require a service supervisor.** Changing the panel port, self-update and port rollback only exit when a systemd system unit or OpenWrt procd will bring the process back. Containers and binaries launched by hand in an SSH session are never stopped: port changes return a clear error, and self-update installs the new binary but asks for a manual restart, so the panel cannot lock itself out from the browser.
-
-</details>
-
-### Docker
-
-The database, certificates, site files, Caddy data, logs and master key all live in `/var/lib/viya` inside the container, so map a single host directory. The repository ships the same configuration as [`docker-compose.yml`](docker-compose.yml), ready for `docker compose up -d`.
-
-```sh
-sudo mkdir -p /opt/viya/data && cd /opt/viya
-```
+Create a least-privilege token with the `read:metrics` scope under **Panel Settings → Account → Scoped API Tokens** (stored as a SHA-256 hash and never included in config exports):
 
 ```yaml
-services:
-  viya:
-    image: ringer520/viya-proxy:latest
-    container_name: viya
-    restart: unless-stopped
-    ports:
-      - "8181:8181"       # panel
-      - "80:80"           # HTTP sites and HTTP-01 validation
-      - "443:443"         # HTTPS sites
-      - "443:443/udp"     # HTTP/3 (optional)
-    volumes:
-      - /opt/viya/data:/var/lib/viya
+scrape_configs:
+  - job_name: viya
+    metrics_path: /api/v1/metrics
+    authorization:
+      type: Bearer
+      credentials: viya_YOUR_SCOPED_TOKEN
+    static_configs:
+      - targets: ["127.0.0.1:8181"]
 ```
 
-```sh
-docker compose up -d
-docker compose logs -f viya
-```
+Additional supported token scopes: `read:config`, `write:static_files` (CI static site deploys), `write:ddns`, and `write:bans`.
 
-Open `http://SERVER_IP:8181`. Upgrade the panel with `docker compose pull && docker compose up -d`. The Caddy core can also be updated directly from the top-right **"Engine healthy"** status pill (or via `docker exec viya /opt/viya/bin/viya install-caddy`); downloaded updates persist at `/var/lib/viya/bin/caddy` across container recreations, and a newer pulled image containing a newer Caddy binary automatically takes precedence.
+### Multi-Channel Alerts
 
-<details>
-<summary>Port conflicts, certificate validation and update caveats</summary>
+Configure any number of notification channels under **Panel Settings → Alerts** (Feishu, DingTalk, WeCom, Telegram, Discord, Bark, ntfy, Gotify, and custom Webhook) with per-channel event filtering (upstream health, Caddy status, DDNS failures, 30-day certificate expiry checks, disk thresholds, login blocks) and per-channel test delivery.
 
-- To avoid a panel port clash, change the host side, for example `18181:8181`.
-- Free host ports 80/443 first, and keep the site listening ports consistent with the mappings.
-- HTTP-01 validation needs port 80 reachable from the internet; use DNS-01 otherwise.
-- Back up `/opt/viya/data` before updating and keep its `master.key`, or stored DNS credentials can no longer be decrypted.
-- **Never update with `docker compose down -v`** — it deletes the data volume.
+### Internal CA Root Certificate
 
-</details>
+Once a LAN site uses **Internal self-signed HTTPS**, open **SSL Certificates → Internal CA Root Certificate** to inspect the subject, expiration, and SHA-256 fingerprint, download the public-only `viya-local-root-ca.crt`, and follow the built-in trust steps for Windows, macOS, Linux, and iOS/iPadOS.
 
-### OpenWrt
+## Backups and Restore
 
-Supports **amd64, arm64 and armv7** on procd-based OpenWrt; MIPS is not supported. Run as root over SSH:
-
-```sh
-wget -qO- https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | sh
-```
-
-The generic entry point detects OpenWrt and calls the dedicated installer. A fresh install serves `http://ROUTER_IP:8181`, keeps data in `/opt/viya/data` and the master key in `/etc/viya/secrets/master.key`.
-
-<details>
-<summary>Port 80 conflicts (LuCI) and advanced options</summary>
-
-Port 80 on OpenWrt belongs to LuCI's uhttpd by default, while Viya's web listeners default to 80/443. The installer names the process holding the port and continues anyway, but **saved sites cannot serve traffic** until the port is freed or the listeners are moved — the symptom is a failed configuration apply. Two ways out:
-
-```sh
-# Move LuCI off 80 (it then listens on 8080)
-uci set uhttpd.main.listen_http='0.0.0.0:8080' '[::]:8080'
-uci commit uhttpd && /etc/init.d/uhttpd restart
-
-# Or leave LuCI alone and move 80/443 in the panel under Web services → Listeners
-```
-
-Pin a version and port:
-
-```sh
-wget -O /tmp/viya-install.sh https://raw.githubusercontent.com/ringer520/viya-proxy/main/deploy/install-openwrt.sh
-VERSION=v1.0.1 VIYA_INSTALL_PORT=8181 sh /tmp/viya-install.sh
-```
-
-Requires `curl` or `wget`, `tar`, `sha256sum`, `netstat`, UCI and HTTPS CA certificates (`ca-bundle` on opkg systems, `ca-certificates` on apk systems). `/opt` must be persistent or an attached external volume; routine panel updates need roughly 48 MiB free in `/tmp`, and initial Caddy engine download needs roughly 96 MiB. The installer never opens WAN ports on its own. On low-memory routers, prefer external storage or a separate Linux host.
-
-The OpenWrt installer supports offline extracted packages (`sh viya-linux-<arch>/deploy/openwrt/install.sh`), Caddy core non-downgrade protection and IPv6 listen-address health probes (`[::1]`). It has been verified in a BusyBox ash container simulation, but not on every router model; confirm firmware, CPU, storage and networking on the actual hardware. Before upgrading, copy data, keys and the binary to `/opt/viya/backups/install-*`.
-
-</details>
-
-### Manual update
-
-In addition to one-click self-update under **Panel Settings → Version & Updates**, you can upgrade manually at any time (database, certificates, site files and the master key are preserved):
-
-**Linux (systemd)**
-
-1. **Re-run the installer (recommended)** — stops the service, backs up the current database and binaries, upgrades in place, and rolls back automatically on failure (`v0.9.0` is a transition release so existing `<= v0.8.0` installs can also use one-click web self-update directly; from `v0.10.0` onward web self-update downloads only the ~7 MB panel package):
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | sh
-# Mainland China mirror
-curl -fsSL https://ghproxy.net/https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | GH_PROXY=https://ghproxy.net/ sh
-```
-
-2. **Offline / manual archive upgrade** — download the panel release tarball (`viya-linux-amd64.tar.gz`, `arm64`, or `armv7`) and `sha256sums.txt` from [Releases](https://github.com/ringer520/viya-proxy/releases), verify the checksum, and run the bundled installer (reuses an existing `/opt/viya/bin/caddy`; for a fresh offline host, also download `viya-caddy-linux-<arch>.tar.gz` from the matching `caddy-v*` engine release and place `caddy-linux-<arch>` inside `viya-linux-<arch>/bin/`):
-
-```sh
-sha256sum -c sha256sums.txt --ignore-missing
-tar -xzf viya-linux-amd64.tar.gz
-sudo sh viya-linux-amd64/deploy/install-debian.sh
-```
-
-> To replace only the panel binary without touching the systemd unit, helper scripts or installed Caddy engine:
-> ```sh
-> sudo systemctl stop viya.service
-> sudo install -m 755 viya-linux-amd64/bin/viya-linux-amd64 /opt/viya/bin/viya
-> # To also install or update the Caddy engine: sudo /opt/viya/bin/viya install-caddy
-> sudo systemctl start viya.service
-> ```
-
-**Docker**
-
-```sh
-docker compose pull && docker compose up -d
-```
-
-**OpenWrt**
-
-Re-run the installer (or extract the tarball and run `sh viya-linux-<arch>/deploy/openwrt/install.sh`):
-
-```sh
-wget -qO- https://raw.githubusercontent.com/ringer520/viya-proxy/main/install.sh | sh
-```
-
-## Backups and restore
-
-The backup tools live in `/opt/viya/scripts/` and need Python 3.6 or newer (standard library only). Installers keep the three newest installer snapshots (`/var/backups/viya/installer-*`, or `/opt/viya/backups/install-*` on OpenWrt) and prune the rest.
+Server-side backup tools live in `/opt/viya/scripts/` and use Python 3.6+ standard library only:
 
 ```sh
 sh /opt/viya/scripts/backup-linux.sh
 ```
 
-A normal backup contains a consistent SQLite copy, hosted site files, certificates and runtime data, but **not** the master key, access logs or `data/bin/` (persisted Caddy engine binaries), keeping archives compact and architecture-independent. Archives land in `/var/backups/viya/` with a manifest, SHA-256 checksums and the key fingerprint.
+Archives are written to `/var/backups/viya/` with a manifest and SHA-256 checksums, containing a consistent SQLite copy, hosted site files, certificates, and runtime data — while excluding the master key, access logs, and `data/bin/` by default to stay compact and architecture-independent. Installer upgrade snapshots retain the latest 3 copies automatically.
 
 <details>
-<summary>Full migration, verification, restore and retention</summary>
-
-For a full migration, stop the service briefly and include the master key; the script restarts whatever was running before (run as root, or prefix with `sudo`):
+<summary>Full migration (with master key), dry-run verification, and restore</summary>
 
 ```sh
+# Stop service briefly and include master key (mode 0600 — keep off-host safely)
 VIYA_BACKUP_INCLUDE_KEY=1 VIYA_BACKUP_STOP_SERVICE=1 sh /opt/viya/scripts/backup-linux.sh
-```
 
-A full backup holds accounts, credentials and private keys, is not additionally encrypted, is written with mode `0600`, and should be copied somewhere protected off the machine. Site roots outside the data directory need their own backup.
-
-Verify and rehearse a restore without touching the current install:
-
-```sh
+# Verify and dry-run restore
 sh /opt/viya/scripts/restore-linux.sh --verify /path/to/viya-backup.tar.gz
 VIYA_RESTORE_KEY=1 sh /opt/viya/scripts/restore-linux.sh --dry-run /path/to/viya-backup.tar.gz
-```
 
-Restoring a full backup requires explicitly accepting the bundled key; for a normal backup omit `VIYA_RESTORE_KEY=1` and supply the original master key:
-
-```sh
+# Perform restore (omit VIYA_RESTORE_KEY=1 for backups without a bundled key)
 VIYA_RESTORE_KEY=1 sh /opt/viya/scripts/restore-linux.sh /path/to/viya-backup.tar.gz
 ```
 
-Restore backs up the current data first, verifies, then swaps it in and checks that Viya and Caddy come up; a failed start rolls the data and key back. The target must already have Viya installed with the same data directory; `VIYA_DATA_DIR`, `VIYA_MASTER_KEY_FILE` and `VIYA_BACKUP_DIR` override the paths.
+Restore backs up the current installation first and automatically rolls back if Viya or Caddy fails readiness checks. Override default paths with `VIYA_DATA_DIR`, `VIYA_MASTER_KEY_FILE`, and `VIYA_BACKUP_DIR`.
 
 </details>
 
-## Build from source
+## Build from Source
 
-Go 1.27+, Node.js 22 and pnpm 9. The frontend is embedded in the binary, so no Node.js or external database is needed at runtime.
+Requires **Go 1.27+**, **Node.js 22**, and **pnpm 9** (the frontend is embedded via `go:embed`, so Node.js is not required at runtime):
 
 ```sh
 pnpm --dir web install --frozen-lockfile
@@ -370,21 +334,19 @@ pnpm --dir web build
 go build ./cmd/viya
 ```
 
-The frontend is written to `internal/web/dist/`, which is generated and not committed. Always run `pnpm --dir web build` first, otherwise `go build` fails because `go:embed` cannot find the files. The Caddy engine can be fetched with `./viya install-caddy` or built independently from `build/caddy/` with `-tags "nobadger,nomysql,nopgx,nobbolt"`.
+Fetch the Caddy engine with `./viya install-caddy`, or build it independently under `build/caddy/` with `-tags "nobadger,nomysql,nopgx,nobbolt"`.
 
-Before pushing, run:
+**Local verification suite:**
 
 ```sh
 go test ./...
-VIYA_E2E_CADDY_BIN=/opt/viya/bin/caddy go test -race ./cmd/viya   # includes real Caddy data-plane and RBAC matrix E2E
-pnpm --dir web test        # vitest; covers lazy loading and partial-save retries
+VIYA_E2E_CADDY_BIN=/opt/viya/bin/caddy go test -race ./cmd/viya   # includes real Caddy data-plane & RBAC matrix E2E
+pnpm --dir web lint && pnpm --dir web typecheck && pnpm --dir web test
 python3 -m unittest discover -s scripts -p "test_*.py"
 python3 scripts/check_i18n.py
 ```
 
-You can also run the zero-dependency `scripts/soak_test.py` driver against a live instance to measure `p50 / p95 / p99` latency under concurrent load. The Go tests, Vitest suite and `check_i18n.py` all run in the `checks` workflow, so an untranslated Chinese string or a missing English entry fails the build.
-
-Pushing a `v*` tag triggers GitHub Actions to build amd64 / arm64 / armv7 panel packages with SHA-256 files plus multi-arch Docker images (release notes come from `docs/releases/<tag>.md`); pushing a `caddy-v*` tag publishes the standalone trimmed Caddy engine packages.
+A zero-dependency load driver (`scripts/soak_test.py`) is also included to measure `p50 / p95 / p99` latencies under concurrency. Pushing a `v*` tag publishes 3-arch panel tarballs plus multi-arch Docker images (using notes from `docs/releases/<tag>.md`); pushing a `caddy-v*` tag builds and publishes standalone trimmed Caddy engine packages.
 
 ## Uninstall
 
@@ -395,7 +357,7 @@ sudo rm -rf /etc/systemd/system/viya.service.d /opt/viya
 sudo systemctl daemon-reload
 ```
 
-This keeps the database, certificates, site files and master key. Once the data is definitely not needed, remove `/var/lib/viya`, `/etc/viya`, `/var/log/viya` and `/var/backups/viya` separately. For Docker, run `docker compose down`; persistent data remains in `/opt/viya/data`.
+Database, certificates, site files, and the master key remain untouched. Remove `/var/lib/viya`, `/etc/viya`, `/var/log/viya`, and `/var/backups/viya` only when you are sure you no longer need them. On Docker, run `docker compose down` (persistent data remains in `/opt/viya/data`).
 
 ## License
 
