@@ -2030,5 +2030,17 @@
   "默认为永久封禁，需手动解除。保存后立即应用；手动规则不会被自动防护覆盖。": "Bans are permanent until lifted manually. Changes apply as soon as you save, and automatic protection never overrides manual rules.",
   "默认安全": "Default security",
   "默认安全策略模式无效": "invalid default security policy mode",
-  "默认进入页面": "Default page"
+  "默认进入页面": "Default page",
+  "SHA-256 指纹": "SHA-256 Fingerprint",
+  "为局域网 Web 站点选择“内部自签 HTTPS”并应用配置后，Caddy 将自动生成本地根证书并在此提供下载与信任说明。": "After choosing \"Internal self-signed HTTPS\" for a LAN web site and applying config, Caddy will generate a local root certificate here with download and trust instructions.",
+  "关联内部域名": "Associated internal domains",
+  "刷新状态": "Refresh status",
+  "复制命令": "Copy command",
+  "已复制命令": "Command copied",
+  "已配置内部 HTTPS 站点，但 Caddy 尚未生成根证书；请先应用配置并等待引擎就绪后点击刷新。": "Internal HTTPS sites are configured, but Caddy has not generated the root certificate yet. Apply config, wait until the engine is ready, and click refresh.",
+  "改为永久封禁": "Change to permanent ban",
+  "有效期至": "Valid until",
+  "点击右上角“加载预览”查看当前生效的脱敏 Caddy JSON 配置。": "Click \"Load preview\" in the top right to view the active redacted Caddy JSON configuration.",
+  "等待生成": "Pending generation",
+  "签发主体": "Subject"
 }

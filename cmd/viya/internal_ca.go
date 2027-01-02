@@ -20,6 +20,9 @@ func (a *App) internalCARootPath() string {
 		filepath.Join(env("XDG_DATA_HOME", filepath.Join(env("HOME", a.dataDir), ".local", "share")), "caddy", "pki", "authorities", "local", "root.crt"),
 		filepath.Join(a.dataDir, ".local", "share", "caddy", "pki", "authorities", "local", "root.crt"),
 	}
+	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+		candidates = append(candidates, filepath.Join(cfgDir, "Caddy", "pki", "authorities", "local", "root.crt"))
+	}
 	seen := map[string]bool{}
 	for _, candidate := range candidates {
 		if candidate == "" || seen[candidate] {

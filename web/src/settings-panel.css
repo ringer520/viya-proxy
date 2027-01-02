@@ -173,7 +173,7 @@
   max-width: 180px;
   flex: 0 1 auto;
 }
-.panel-settings .settings-row input.settings-switch {
+.panel-settings input.settings-switch {
   appearance: none;
   -webkit-appearance: none;
   position: relative;
@@ -191,7 +191,7 @@
   transition: background 0.2s;
   box-shadow: inset 0 0 0 1px #00000006;
 }
-.panel-settings .settings-row input.settings-switch:before {
+.panel-settings input.settings-switch:before {
   content: "";
   position: absolute;
   top: 3px;
@@ -203,14 +203,14 @@
   box-shadow: 0 1px 4px #0002;
   transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.panel-settings .settings-row input.settings-switch:checked {
+.panel-settings input.settings-switch:checked {
   background: var(--accent);
 }
-.panel-settings .settings-row input.settings-switch:checked:before {
+.panel-settings input.settings-switch:checked:before {
   transform: translateX(15px);
 }
 .panel-settings select,
-.panel-settings .drawer-input-label input,
+.panel-settings .drawer-input-label input:not([type="checkbox"]):not([type="radio"]),
 .panel-settings .settings-port-input {
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -406,7 +406,7 @@
   margin: 14px 0;
   min-width: 0;
 }
-.panel-settings .drawer-input-label input,
+.panel-settings .drawer-input-label input:not([type="checkbox"]):not([type="radio"]),
 .panel-settings .drawer-input-label select {
   width: 100%;
 }

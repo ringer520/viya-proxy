@@ -400,7 +400,7 @@ onBeforeUnmount(() => {
 .alert-channel-list { display: flex; flex-direction: column; gap: 8px; }
 .alert-channel-card {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2);
 }
 .alert-channel-card.disabled { opacity: 0.65; }
 .alert-channel-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
@@ -408,8 +408,9 @@ onBeforeUnmount(() => {
 .alert-channel-main small { color: var(--muted); font-size: 11px; }
 .alert-channel-actions { display: flex; align-items: center; gap: 6px; }
 .alert-editor { display: flex; flex-direction: column; gap: 10px; }
-.alert-events-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin-top: 6px; }
-.alert-event-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.alert-events-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin-top: 6px; }
+.alert-event-check { display: inline-flex; align-items: center; justify-content: flex-start; gap: 8px; font-size: 12.5px; color: var(--text); cursor: pointer; line-height: 1.4; }
+.alert-event-check input[type="checkbox"] { width: 16px; height: 16px; margin: 0; padding: 0; flex: none; accent-color: var(--accent); cursor: pointer; }
 .alert-secret-hint { color: var(--muted); font-size: 11px; }
 .credential-input-wrap { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .credential-input-wrap input { margin-top: 0; flex: 1; min-width: 0; }

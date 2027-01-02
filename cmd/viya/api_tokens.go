@@ -64,7 +64,7 @@ func tokenAllowsRequest(scopes []string, method, path string) (allowed bool, isW
 			return has(scopeReadMetrics) || has(scopeReadConfig), false
 		case "/api/v1/system-metrics", "/api/v1/proxy-hosts/health", "/api/v1/proxy-hosts/traffic", "/api/v1/layer4-rules/traffic", "/api/v1/certificates/expiring":
 			return has(scopeReadMetrics) || has(scopeReadConfig), false
-		case "/api/v1/proxy-hosts", "/api/v1/layer4-rules", "/api/v1/ddns-records", "/api/v1/ip-bans", "/api/v1/config/effective", "/api/v1/managed-certificates", "/api/v1/certificate-inventory":
+		case "/api/v1/proxy-hosts", "/api/v1/layer4-rules", "/api/v1/ddns-records", "/api/v1/ip-bans", "/api/v1/config/effective", "/api/v1/managed-certificates", "/api/v1/certificate-inventory", "/api/v1/certificates/internal-ca", "/api/v1/certificates/internal-ca/root.crt":
 			return has(scopeReadConfig), false
 		}
 		if staticFilesPathRE.MatchString(path) {

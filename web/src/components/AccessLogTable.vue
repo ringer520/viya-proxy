@@ -6,7 +6,7 @@ import {openBan,openBanForIP} from '../composables/useNetwork'
 import type { AccessLogEvent } from '../types'
 function inspectRule(id:number){const rule=ipBans.value.find(b=>b.id===id);if(rule)openBan(rule)}
 function clientIPOf(event:AccessLogEvent){return (event.request?.client_ip || event.request?.remote_ip || '').trim()}
-function quickBan(event:AccessLogEvent,fallbackDomain?:string){const ip=clientIPOf(event);if(!ip)return;openBanForIP(ip,event.request?.host||fallbackDomain||'',t('从访问日志封禁'))}
+function quickBan(event:AccessLogEvent,fallbackDomain?:string){const ip=clientIPOf(event);if(!ip)return;openBanForIP(ip,event.request?.host||'',t('从访问日志封禁'),fallbackDomain)}
 
 defineProps<{events:AccessLogEvent[];loading?:boolean;error?:string;limit?:number;showHost?:boolean;siteDomain?:string}>()
 </script>

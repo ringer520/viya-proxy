@@ -26,7 +26,32 @@ export const banForm = ref({ domain: "", ip: "", reason: "",expires_at:0 });
 export const banDuration = ref(0);
 export const banPreview=ref<{domain:string;client_ip:string;client_blocked:boolean;panel_domain:boolean;message:string}|null>(null),banRiskConfirmed=ref(false);
 watch([banForm,banKind,banDuration],()=>{banPreview.value=null;banRiskConfirmed.value=false},{deep:true});
-export async function previewBan(){banError.value='';saving.value=true;try{const expires_at=banDuration.value>0?Math.floor(Date.now()/1000)+banDuration.value:banForm.value.expires_at;const r=await fetch('/api/v1/ip-bans/preview',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken.value},body:JSON.stringify({...banForm.value,expires_at,ip:banKind.value==='foreign'?'foreign':banForm.value.ip})});const data=await r.json();if(!r.ok)throw Error(t(data.error));banPreview.value=data}catch(e){banError.value=e instanceof Error?t(e.message):t('读取失败')}finally{saving.value=false}}
+function normalizeHostDomain(raw?: string) {
+  const value = (raw || "").trim();
+  if (!value) return "";
+  if (value.startsWith("[")) {
+    const end = value.indexOf("]");
+    return end > 0 ? value.slice(1, end).toLowerCase() : value.toLowerCase();
+  }
+  const colon = value.lastIndexOf(":");
+  if (colon > 0 && value.indexOf(":") === colon) return value.slice(0, colon).toLowerCase();
+  return value.toLowerCase();
+}
+function matchHostDomain(raw?: string, fallback?: string) {
+  for (const candidate of [raw, fallback]) {
+    const clean = normalizeHostDomain(candidate);
+    if (!clean) continue;
+    const hit = hosts.value.find((h) => h.domain.toLowerCase() === clean);
+    if (hit) return hit.domain;
+  }
+  return hosts.value[0]?.domain || normalizeHostDomain(raw) || normalizeHostDomain(fallback) || "";
+}
+function computeBanExpiresAt() {
+  if (banDuration.value === -1) return 0;
+  if (banDuration.value > 0) return Math.floor(Date.now() / 1000) + banDuration.value;
+  return editingBanID.value ? banForm.value.expires_at : 0;
+}
+export async function previewBan(){banError.value='';saving.value=true;try{const expires_at=computeBanExpiresAt();const r=await fetch('/api/v1/ip-bans/preview',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken.value},body:JSON.stringify({...banForm.value,expires_at,ip:banKind.value==='foreign'?'foreign':banForm.value.ip})});const data=await r.json();if(!r.ok)throw Error(t(data.error));banPreview.value=data}catch(e){banError.value=e instanceof Error?t(e.message):t('读取失败')}finally{saving.value=false}}
 
 export function openBan(ban?: IPBan) {
   if (!guardWrite()) return;
@@ -41,7 +66,7 @@ export function openBan(ban?: IPBan) {
   };
   showBan.value = true;
 }
-export function openBanForIP(ip: string, domain?: string, reason?: string) {
+export function openBanForIP(ip: string, domain?: string, reason?: string, fallbackDomain?: string) {
   if (!guardWrite()) return;
   const cleanIP = ip.trim();
   if (!cleanIP || cleanIP === "—") return;
@@ -50,7 +75,7 @@ export function openBanForIP(ip: string, domain?: string, reason?: string) {
   banError.value = "";
   banDuration.value = 86400;
   banForm.value = {
-    domain: domain || hosts.value[0]?.domain || "",
+    domain: matchHostDomain(domain, fallbackDomain),
     ip: cleanIP,
     reason: reason || t("从访问日志封禁"),
     expires_at: 0,
@@ -63,7 +88,7 @@ export async function saveBan() {
  if(!banRiskConfirmed.value){banError.value=t("请核对影响预览并勾选确认");return}
   saving.value = true;
   banError.value = "";
-  const expires_at = banDuration.value > 0 ? Math.floor(Date.now() / 1000) + banDuration.value : (editingBanID.value ? banForm.value.expires_at : 0);
+  const expires_at = computeBanExpiresAt();
   try {
     const r = await fetch(
       editingBanID.value

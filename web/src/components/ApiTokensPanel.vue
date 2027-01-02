@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
-import { Copy, KeyRound, Plus, Trash2 } from "@lucide/vue";
+import { ChevronRight, Copy, KeyRound, Plus, Trash2, X } from "@lucide/vue";
 import { apiFetch } from "../api";
 import { copyText } from "../clipboard";
 import { t, tr } from "../i18n";
@@ -110,6 +110,7 @@ async function revoke(item: ApiTokenItem) {
       throw Error(t(data.error) || t("吊销失败"));
     }
     note.value = t("API 令牌已吊销");
+    createdToken.value = "";
     await load();
   } catch (e) {
     error.value = e instanceof Error ? t(e.message) : t("吊销失败");
@@ -142,6 +143,7 @@ onBeforeUnmount(() => {
       <div class="settings-address">
         <code>{{ createdToken }}</code>
         <button type="button" class="icon-btn" :aria-label="t('复制令牌')" @click="copyCreated"><Copy :size="15" /></button>
+        <button type="button" class="icon-btn" :aria-label="t('关闭提示')" @click="createdToken = ''"><X :size="15" /></button>
       </div>
       <small>{{ t("使用方式：") }}<code>Authorization: Bearer {{ createdToken }}</code></small>
     </div>
@@ -163,7 +165,7 @@ onBeforeUnmount(() => {
     </ul>
 
     <details class="settings-disclosure">
-      <summary>{{ t("签发新令牌") }}</summary>
+      <summary>{{ t("签发新令牌") }}<ChevronRight :size="15" /></summary>
       <form autocomplete="off" @submit.prevent="createToken">
         <label class="drawer-input-label">{{ t("令牌名称") }}
           <input v-model="form.name" maxlength="80" required :placeholder="t('例如：Prometheus 监控')" :disabled="busy || blocked" />
@@ -203,6 +205,7 @@ onBeforeUnmount(() => {
 .token-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .token-meta strong { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .token-meta small { color: var(--muted); font-size: 11px; }
-.token-scope-grid { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
-.token-scope-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.token-scope-grid { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.token-scope-check { display: inline-flex; align-items: center; justify-content: flex-start; gap: 8px; font-size: 12.5px; color: var(--text); cursor: pointer; line-height: 1.4; }
+.token-scope-check input[type="checkbox"] { width: 16px; height: 16px; margin: 0; padding: 0; flex: none; accent-color: var(--accent); cursor: pointer; }
 </style>

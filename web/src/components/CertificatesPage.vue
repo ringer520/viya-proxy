@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { onActivated, onMounted, ref } from "vue";
 import ResourceUsage from "./ResourceUsage.vue";
-import { Copy, Download, Pencil, Plus, ShieldCheck, Trash2 } from "@lucide/vue";
+import { Copy, Download, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from "@lucide/vue";
 import { apiFetch } from "../api";
 import { copyText } from "../clipboard";
 import { t } from "../i18n";
 import { deleteBusy, hasListFilter, readOnly, showToast } from "../composables/useState";
+import { registerRefreshTask } from "../composables/useRefresh";
 
 import { automaticCertificates, certError, certForm, openManagedCert, removeAutomaticCert, removeCert, removeManagedCert, showCert, visibleCerts, visibleManagedCerts } from "../composables/useCertificates";
 
@@ -17,63 +18,39 @@ interface InternalCAInfo {
   internal_domains: string[];
 }
 const internalCA = ref<InternalCAInfo | null>(null);
+const caLoading = ref(false);
+const linuxTrustCmd = "sudo cp viya-local-root-ca.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates";
 async function loadInternalCA() {
+  if (caLoading.value) return;
+  caLoading.value = true;
   try {
     const r = await apiFetch("/api/v1/certificates/internal-ca");
-    if (r.ok) internalCA.value = (await r.json()) as InternalCAInfo;
-  } catch { /* ignore */ }
+    if (r.ok) {
+      internalCA.value = (await r.json()) as InternalCAInfo;
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    caLoading.value = false;
+  }
 }
 async function copyFingerprint() {
   if (!internalCA.value?.sha256_fingerprint) return;
   await copyText(internalCA.value.sha256_fingerprint);
   showToast(t("已复制指纹"));
 }
+async function copyLinuxCmd() {
+  await copyText(linuxTrustCmd);
+  showToast(t("已复制命令"));
+}
+registerRefreshTask("internal-ca", loadInternalCA, "certs");
 onMounted(() => void loadInternalCA());
 onActivated(() => void loadInternalCA());
 </script>
 
 <template>
-      <section
-        v-if="internalCA && (internalCA.available || internalCA.internal_domains.length)"
-        class="panel internal-ca-panel"
-      >
-        <div class="panel-head">
-          <div>
-            <h2>{{ t("内网 CA 根证书") }}</h2>
-            <p>{{ t("使用内部自签 HTTPS 的局域网站点需在客户端信任此根证书（仅含公钥，不含私钥）。") }}</p>
-          </div>
-          <a
-            v-if="internalCA.available"
-            class="secondary"
-            href="/api/v1/certificates/internal-ca/root.crt"
-            download="viya-local-root-ca.crt"
-          >
-            <Download :size="15" />{{ t("下载根证书") }}
-          </a>
-        </div>
-        <div v-if="internalCA.available" class="host-main">
-          <p v-if="internalCA.subject"><strong>{{ t("签发主体：") }}</strong><code>{{ internalCA.subject }}</code></p>
-          <p v-if="internalCA.not_after"><strong>{{ t("有效期至：") }}</strong>{{ new Date(internalCA.not_after).toLocaleString() }}</p>
-          <p v-if="internalCA.sha256_fingerprint" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <strong>SHA-256：</strong>
-            <code style="word-break:break-all">{{ internalCA.sha256_fingerprint }}</code>
-            <button type="button" class="icon-btn" :aria-label="t('复制指纹')" @click="copyFingerprint"><Copy :size="14" /></button>
-          </p>
-          <p v-if="internalCA.internal_domains.length">
-            <strong>{{ t("关联域名：") }}</strong>{{ internalCA.internal_domains.join(", ") }}
-          </p>
-          <details class="op-disclosure">
-            <summary>{{ t("各系统安装信任说明") }}</summary>
-            <p class="auth-hint">Windows：{{ t("双击 viya-local-root-ca.crt → 安装证书 → 本地计算机 → 受信任的根证书颁发机构。") }}</p>
-            <p class="auth-hint">macOS：{{ t("双击导入钥匙串 → 找到 Caddy Local Authority → 信任 → 始终信任。") }}</p>
-            <p class="auth-hint">Linux (Debian/Ubuntu)：<code>sudo cp viya-local-root-ca.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates</code></p>
-            <p class="auth-hint">iOS / iPadOS：{{ t("安装描述文件后，在设置 → 通用 → 关于本机 → 证书信任设置中启用完全信任。") }}</p>
-          </details>
-        </div>
-        <p v-else class="empty-state">
-          {{ t("已配置内部 HTTPS 站点，但 Caddy 尚未生成根证书；请先应用配置并等待引擎就绪后刷新。") }}
-        </p>
-      </section>
       <section
 
         class="panel managed-cert-panel"
@@ -333,4 +310,311 @@ onActivated(() => void loadInternalCA());
           }}
         </div>
       </section>
+
+      <section class="panel internal-ca-panel">
+        <div class="panel-head internal-ca-head">
+          <div class="internal-ca-heading">
+            <div class="internal-ca-title-row">
+              <h2>{{ t("内网 CA 根证书") }}</h2>
+              <span class="badge" :class="{ disabled: !internalCA?.available }">
+                {{
+                  internalCA?.available
+                    ? t("已就绪")
+                    : internalCA?.internal_domains?.length
+                      ? t("等待生成")
+                      : t("未启用")
+                }}
+              </span>
+            </div>
+            <p>{{ t("使用内部自签 HTTPS 的局域网站点需在客户端信任此根证书（仅含公钥，不含私钥）。") }}</p>
+          </div>
+          <div class="internal-ca-actions">
+            <button
+              type="button"
+              class="icon-btn"
+              :disabled="caLoading"
+              :title="t('刷新状态')"
+              :aria-label="t('刷新状态')"
+              @click="loadInternalCA"
+            >
+              <RefreshCw :size="15" :class="{ spinning: caLoading }" />
+            </button>
+            <a
+              v-if="internalCA?.available"
+              class="primary internal-ca-download"
+              href="/api/v1/certificates/internal-ca/root.crt"
+              download="viya-local-root-ca.crt"
+            >
+              <Download :size="15" />{{ t("下载根证书") }}
+            </a>
+          </div>
+        </div>
+
+        <div v-if="internalCA?.available" class="internal-ca-body">
+          <div class="internal-ca-grid">
+            <div v-if="internalCA.subject" class="internal-ca-field">
+              <span class="internal-ca-label">{{ t("签发主体") }}</span>
+              <code class="internal-ca-value">{{ internalCA.subject }}</code>
+            </div>
+            <div v-if="internalCA.not_after" class="internal-ca-field">
+              <span class="internal-ca-label">{{ t("有效期至") }}</span>
+              <span class="internal-ca-value">{{ new Date(internalCA.not_after).toLocaleString() }}</span>
+            </div>
+          </div>
+
+          <div v-if="internalCA.internal_domains.length" class="internal-ca-field">
+            <span class="internal-ca-label">{{ t("关联内部域名") }}</span>
+            <div class="internal-ca-chips">
+              <span v-for="d in internalCA.internal_domains" :key="d" class="internal-ca-chip">{{ d }}</span>
+            </div>
+          </div>
+
+          <div v-if="internalCA.sha256_fingerprint" class="internal-ca-fingerprint">
+            <span class="internal-ca-label">{{ t("SHA-256 指纹") }}</span>
+            <div class="internal-ca-fp-row">
+              <code>{{ internalCA.sha256_fingerprint }}</code>
+              <button
+                type="button"
+                class="icon-btn"
+                :title="t('复制指纹')"
+                :aria-label="t('复制指纹')"
+                @click="copyFingerprint"
+              >
+                <Copy :size="14" />
+              </button>
+            </div>
+          </div>
+
+          <details class="internal-ca-guide">
+            <summary>{{ t("各系统安装信任说明") }}</summary>
+            <div class="internal-ca-guide-list">
+              <div class="internal-ca-os-row">
+                <span class="internal-ca-os-tag">Windows</span>
+                <p>{{ t("双击 viya-local-root-ca.crt → 安装证书 → 本地计算机 → 受信任的根证书颁发机构。") }}</p>
+              </div>
+              <div class="internal-ca-os-row">
+                <span class="internal-ca-os-tag">macOS</span>
+                <p>{{ t("双击导入钥匙串 → 找到 Caddy Local Authority → 信任 → 始终信任。") }}</p>
+              </div>
+              <div class="internal-ca-os-row">
+                <span class="internal-ca-os-tag">Linux</span>
+                <div class="internal-ca-cmd-box">
+                  <code>{{ linuxTrustCmd }}</code>
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    :title="t('复制命令')"
+                    :aria-label="t('复制命令')"
+                    @click="copyLinuxCmd"
+                  >
+                    <Copy :size="14" />
+                  </button>
+                </div>
+              </div>
+              <div class="internal-ca-os-row">
+                <span class="internal-ca-os-tag">iOS / iPadOS</span>
+                <p>{{ t("安装描述文件后，在设置 → 通用 → 关于本机 → 证书信任设置中启用完全信任。") }}</p>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div v-else-if="internalCA?.internal_domains?.length" class="internal-ca-body">
+          <div class="internal-ca-field">
+            <span class="internal-ca-label">{{ t("关联内部域名") }}</span>
+            <div class="internal-ca-chips">
+              <span v-for="d in internalCA.internal_domains" :key="d" class="internal-ca-chip">{{ d }}</span>
+            </div>
+          </div>
+          <p class="internal-ca-empty-note">
+            {{ t("已配置内部 HTTPS 站点，但 Caddy 尚未生成根证书；请先应用配置并等待引擎就绪后点击刷新。") }}
+          </p>
+        </div>
+
+        <div v-else class="empty-state">
+          {{ t("为局域网 Web 站点选择“内部自签 HTTPS”并应用配置后，Caddy 将自动生成本地根证书并在此提供下载与信任说明。") }}
+        </div>
+      </section>
 </template>
+
+<style scoped>
+.internal-ca-head {
+  align-items: center;
+  gap: 16px;
+}
+.internal-ca-heading {
+  min-width: 0;
+  flex: 1;
+}
+.internal-ca-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 5px;
+}
+.internal-ca-title-row h2 {
+  margin: 0;
+}
+.internal-ca-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.internal-ca-download {
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.internal-ca-body {
+  padding: 18px 22px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.internal-ca-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.internal-ca-field,
+.internal-ca-fingerprint {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  min-width: 0;
+}
+.internal-ca-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.internal-ca-value {
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.internal-ca-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.internal-ca-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-family: var(--font-mono, monospace);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.internal-ca-fp-row,
+.internal-ca-cmd-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.internal-ca-fp-row code {
+  font-size: 12px;
+  color: var(--text);
+  word-break: break-all;
+  line-height: 1.55;
+  flex: 1;
+  min-width: 0;
+  user-select: all;
+}
+.internal-ca-cmd-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.internal-ca-cmd-box code {
+  font-size: 12px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.5;
+}
+.internal-ca-guide {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  padding: 12px 14px;
+}
+.internal-ca-guide > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  list-style-position: inside;
+}
+.internal-ca-guide-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.internal-ca-os-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+.internal-ca-os-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.internal-ca-os-row p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.internal-ca-empty-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.65;
+}
+@media (max-width: 720px) {
+  .internal-ca-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .internal-ca-actions {
+    justify-content: flex-end;
+  }
+  .internal-ca-body {
+    padding: 14px 16px 16px;
+  }
+  .internal-ca-os-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .internal-ca-os-tag {
+    justify-self: start;
+  }
+}
+</style>

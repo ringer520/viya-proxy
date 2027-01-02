@@ -105,8 +105,8 @@ onActivated(loadBackups);
         <p>{{ t("本机加密保存，保留最近 5 个日期的可用配置；账号不包含在内。") }}</p>
       </div>
     </div>
-    <p v-if="recoveryListError" class="error">{{ recoveryListError }}</p>
-    <p v-if="diffError" class="error">{{ diffError }}</p>
+    <p v-if="recoveryListError" class="error panel-feedback">{{ recoveryListError }}</p>
+    <p v-if="diffError" class="error panel-feedback">{{ diffError }}</p>
     <div v-for="backup in recoveryBackups" :key="backup.name" class="recovery-backup-row">
       <strong>{{ backup.name.replace("auto-", "") }}</strong>
       <time>{{ new Date(backup.updated).toLocaleString() }}</time>
@@ -120,7 +120,7 @@ onActivated(loadBackups);
       </div>
     </div>
     <p v-if="!recoveryBackups.length" class="empty-state">{{ t("首次成功应用配置后生成恢复点") }}</p>
-    <p v-if="recoveryError" class="error">{{ recoveryError }}</p>
+    <p v-if="recoveryError" class="error panel-feedback">{{ recoveryError }}</p>
   </section>
 
   <section class="panel effective-preview-panel">
@@ -140,8 +140,8 @@ onActivated(loadBackups);
         </button>
       </div>
     </div>
-    <p v-if="previewError" class="error">{{ previewError }}</p>
-    <template v-if="preview">
+    <p v-if="previewError" class="error panel-feedback">{{ previewError }}</p>
+    <div v-if="preview" class="effective-preview-body">
       <div class="preview-summary-bar">
         <span class="badge">{{ t("监听端口") }}: {{ preview.summary.listeners }}</span>
         <span class="badge">{{ t("Web 站点") }}: {{ preview.summary.sites }}</span>
@@ -150,7 +150,8 @@ onActivated(loadBackups);
         <code class="preview-hash">SHA-256: {{ preview.hash.slice(0, 16) }}…</code>
       </div>
       <pre class="effective-json-box">{{ preview.json }}</pre>
-    </template>
+    </div>
+    <div v-else-if="!previewError" class="empty-state">{{ t("点击右上角“加载预览”查看当前生效的脱敏 Caddy JSON 配置。") }}</div>
   </section>
 
   <Teleport to="body">
@@ -202,11 +203,13 @@ onActivated(loadBackups);
 
 <style scoped>
 .recovery-row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.preview-summary-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+.panel-feedback { margin: 12px 22px; }
+.effective-preview-body { padding: 16px 22px 20px; display: flex; flex-direction: column; gap: 12px; }
+.preview-summary-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0; }
 .preview-hash { font-size: 11px; color: var(--muted); }
 .effective-json-box {
-  max-height: 420px; overflow: auto; padding: 12px; border-radius: 10px;
-  border: 1px solid var(--line); background: var(--bg-soft, rgba(15, 23, 42, 0.05));
+  max-height: 420px; overflow: auto; padding: 14px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--text);
   font-size: 12px; line-height: 1.5; margin: 0;
 }
 .diff-modal { max-width: 720px; width: min(720px, 94vw); }

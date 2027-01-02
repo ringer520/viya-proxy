@@ -68,6 +68,7 @@ import { retryApply } from "../composables/useApply";
         >{{ t("封禁时长")
         }}<select v-model.number="banDuration">
           <option :value="0">{{ editingBanID ? t("保持原到期时间") : t("永久封禁") }}</option>
+          <option v-if="editingBanID && banForm.expires_at > 0" :value="-1">{{ t("改为永久封禁") }}</option>
           <option :value="3600">{{ t("1 小时") }}</option>
           <option :value="86400">{{ t("24 小时") }}</option>
           <option :value="604800">{{ t("7 天") }}</option>
